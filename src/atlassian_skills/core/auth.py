@@ -118,6 +118,9 @@ def resolve_credential(
 
     env_token = get_env_token(profile_name, product)
     token = cli_token or env_token
+    if token:
+        # A CRLF-terminated .env file or `export TOKEN=$(cat file)` leaves surrounding whitespace.
+        token = token.strip()
 
     if not token and profile.storage in ("keyring", "command"):
         token = _resolve_token_from_provider(profile_name, product, profile)
@@ -127,6 +130,14 @@ def resolve_credential(
         raise AuthError(
             f"No token found for profile '{profile_name}', product '{product}'.",
             hint=f"export {env_key}=<your-token>",
+        )
+
+    if any(character.isspace() or not character.isprintable() for character in token):
+        # The value is never echoed: a credential command that printed a warning line
+        # before the token would otherwise put the token into the error.
+        raise AuthError(
+            f"The token for profile '{profile_name}', product '{product}' contains whitespace or control characters.",
+            hint="Check that the token source prints only the token (no warning lines, no embedded newline).",
         )
 
     # Determine username for basic auth: CLI flag > env var

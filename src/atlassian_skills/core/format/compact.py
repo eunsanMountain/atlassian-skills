@@ -4,6 +4,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from atlassian_skills.core.attachment_io import escape_bidi_controls_for_display
+from atlassian_skills.core.errors import sanitize_display_text
 
 if TYPE_CHECKING:
     from atlassian_skills.bitbucket.models import (
@@ -57,7 +58,8 @@ def _format_issue_row(issue: dict[str, Any]) -> str:
     assignee = issue.get("assignee", "")
     summary = issue.get("summary", "")
     updated = issue.get("updated", "")
-    return f"{key} | {status} | {issuetype} | {priority} | {assignee} | {summary} | {updated}"
+    fields = (key, status, issuetype, priority, assignee, summary, updated)
+    return " | ".join(_one_line(field) for field in fields)
 
 
 def _format_dev_info(data: dict[str, Any]) -> str:
@@ -92,7 +94,9 @@ def _format_jira_issue(issue: Issue) -> str:
     labels = ",".join(issue.labels) if issue.labels else ""
     components = ",".join(c.name for c in issue.components) if issue.components else ""
     parts = [
-        f"{issue.key} | {status_name} | {issue_type} | {priority} | {assignee} | {issue.summary}",
+        " | ".join(
+            _one_line(field) for field in (issue.key, status_name, issue_type, priority, assignee, issue.summary)
+        ),
     ]
     if project:
         parts.append(f"project:{project}")
@@ -114,7 +118,7 @@ def _format_confluence_page(page: Page) -> str:
     """Format a Confluence Page pydantic model as compact text (metadata only, no body)."""
     space_key = page.space.key if page.space else ""
     version = page.version if isinstance(page.version, int) else (page.version.number if page.version else "")
-    parts = [f"{page.id} | {page.title} | {page.type} | space:{space_key} | v{version}"]
+    parts = [f"{page.id} | {_one_line(page.title)} | {page.type} | space:{space_key} | v{version}"]
     if page.url:
         parts.append(f"url:{page.url}")
     return "\n".join(parts)
@@ -297,6 +301,21 @@ def _format_diffstat(stat: DiffStat) -> str:
 
 
 def format_compact(data: Any) -> str:
+    """Return a compact, pipe-separated string representation of server data.
+
+    Every field comes from the server, so the result passes through
+    :func:`sanitize_display_text` (rows stay newline-separated, but no control
+    sequence survives). Single-line fields are flattened before joining, so a
+    summary or title with an embedded newline cannot forge an extra row.
+    """
+    return sanitize_display_text(_format_compact(data), single_line=False)
+
+
+def _one_line(value: Any) -> str:
+    return sanitize_display_text(str(value)) if value is not None else ""
+
+
+def _format_compact(data: Any) -> str:
     """Return a compact, pipe-separated string representation.
 
     Handles pydantic models (Issue, SearchResult, Page, ConfluenceSearchResult,
@@ -405,7 +424,7 @@ def format_compact(data: Any) -> str:
     if isinstance(data, SpaceTreeResult):
         return _format_space_tree_result(data)
     if isinstance(data, list):
-        return "\n".join(format_compact(item) for item in data)
+        return "\n".join(_format_compact(item) for item in data)
     if isinstance(data, dict):
         # 1. dev-info-like dict (detail is always a list in dev-info responses)
         if "detail" in data and isinstance(data.get("detail"), list):

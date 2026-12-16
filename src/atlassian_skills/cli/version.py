@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import httpx
 import typer
 
@@ -8,6 +10,7 @@ from atlassian_skills.core.tls import build_ssl_context
 
 PYPI_URL = "https://pypi.org/pypi/atlassian-skills/json"
 DEFAULT_TIMEOUT = 2.0
+_PLAIN_VERSION_RE = re.compile(r"[0-9A-Za-z.+!-]{1,64}")
 
 
 def _parse_version(v: str) -> tuple[int, ...]:
@@ -36,7 +39,10 @@ def latest_pypi_version(timeout: float = DEFAULT_TIMEOUT) -> str | None:
             verify=build_ssl_context(None),
         )
         response.raise_for_status()
-        return str(response.json()["info"]["version"])
+        latest = str(response.json()["info"]["version"])
+        # Printed back to the user and to agents; anything but a plain version string
+        # (escape sequences, instructions) is treated as a failed check.
+        return latest if _PLAIN_VERSION_RE.fullmatch(latest) else None
     except Exception:
         # Not just httpx errors: a broken SSL_CERT_FILE raises ssl.SSLError while
         # the client is being *built*, and that once took all of `atls doctor`

@@ -699,8 +699,10 @@ def _wizard_product_step(  # noqa: C901 — sequential prompt narrative reads be
     in_env = product in env_products
 
     typer.echo(f"[{index}/{total}] {label}")
+    from atlassian_skills.core.errors import strip_url_userinfo
+
     if current_url:
-        typer.echo(f"  URL: {current_url}  ({source})")
+        typer.echo(f"  URL: {strip_url_userinfo(current_url)}  ({source})")
     else:
         typer.echo("  URL: not configured")
     # PAT display. A live env token always shadows the keyring (env > keyring), so the wizard

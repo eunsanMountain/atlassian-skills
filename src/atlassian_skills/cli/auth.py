@@ -6,7 +6,7 @@ import typer
 
 from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.config import _LEGACY_TOKEN_VARS, get_env_token, get_profile, load_config
-from atlassian_skills.core.errors import AuthError
+from atlassian_skills.core.errors import AuthError, strip_url_userinfo
 
 auth_app = typer.Typer(help="Manage authentication credentials", no_args_is_help=True)
 
@@ -66,7 +66,9 @@ def render_auth_status(profile_name: str = "default", *, resolve: bool = False) 
     for product in products:
         url, src = _resolve_url(profile_name, product, url_fields[product])
         label = f"{product.capitalize()} URL:"
-        typer.echo(f"  {label:<18}{url or '(not configured)'}{f'  ({src})' if src else ''}")
+        typer.echo(
+            f"  {label:<18}{strip_url_userinfo(url) if url else '(not configured)'}{f'  ({src})' if src else ''}"
+        )
 
     auth_parts = " / ".join(f"{getattr(prof.auth, p)} ({p})" for p in products)
     typer.echo(f"  Auth method:    {auth_parts}")
@@ -150,5 +152,5 @@ def auth_list(ctx: typer.Context) -> None:
             ("bitbucket", prof.bitbucket_url),
         ]:
             url, _ = _resolve_url(name, product, profile_url)
-            urls.append(f"{product}={url or 'n/a'}")
+            urls.append(f"{product}={strip_url_userinfo(url) if url else 'n/a'}")
         typer.echo(f"  {name}{marker}  storage={prof.storage}  {'  '.join(urls)}")

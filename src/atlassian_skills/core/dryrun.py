@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from atlassian_skills.core.errors import strip_url_userinfo
+
 
 def format_dry_run(
     method: str,
@@ -20,6 +22,7 @@ def format_dry_run(
         body: Request body (dict or str)
         fmt: Output format (compact or json)
     """
+    url = strip_url_userinfo(url)
     # Mask auth headers
     safe_headers: dict[str, str] = {}
     if headers:

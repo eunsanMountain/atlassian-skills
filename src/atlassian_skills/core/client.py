@@ -50,13 +50,24 @@ MAX_ERROR_RESPONSE_BYTES = 64 * 1024
 # --verbose rendering limits. The stderr this produces lands in agent
 # transcripts and in bug reports users paste, so nothing here may echo a
 # credential or a response body.
-_MASKED_HEADERS = frozenset(
+# Only standard headers are printed; any other header (a gateway secret, a
+# session id, a Link carrying a token) is shown by name and length only.
+_LOGGABLE_HEADERS = frozenset(
     {
-        "authorization",
-        "proxy-authorization",
-        "cookie",
-        "set-cookie",
-        "x-atlassian-token",
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "cache-control",
+        "connection",
+        "content-encoding",
+        "content-length",
+        "content-type",
+        "date",
+        "retry-after",
+        "server",
+        "transfer-encoding",
+        "user-agent",
+        "vary",
     }
 )
 MAX_VERBOSE_HEADER_LEN = 256
@@ -270,7 +281,7 @@ class BaseClient:
                 if self.verbose:
                     _vlog(f"{method} {safe_display_url(url)} -> timeout ({self._elapsed_ms(started)}ms)")
                 raise NetworkError(
-                    f"Request timed out: {method} {url}",
+                    f"Request timed out: {method} {safe_display_url(url)}",
                     hint=CONNECTION_HINT,
                     http_url=url,
                     http_method=method,
@@ -282,7 +293,7 @@ class BaseClient:
                         f"{type(exc).__name__} ({self._elapsed_ms(started)}ms)"
                     )
                 raise NetworkError(
-                    f"Connection error: {exc}",
+                    f"Connection error: {_transport_error_text(exc, self.credential)}",
                     hint=CONNECTION_HINT,
                     http_url=url,
                     http_method=method,
@@ -482,12 +493,12 @@ def _vlog(message: str) -> None:
 
 def _render_header(name: str, value: str) -> str:
     lowered = name.lower()
-    if lowered in _MASKED_HEADERS:
-        return f"{name}: <redacted len={len(value)}>"
     if lowered == "location":
         # Hiding Location would defeat the point of verbose here — a proxy bounce
         # is invisible without it. Scrub the credential-bearing parts instead.
         return f"{name}: {safe_display_url(value)}"
+    if lowered not in _LOGGABLE_HEADERS:
+        return f"{safe_header_value(name, MAX_VERBOSE_KEY_LEN)}: <redacted len={len(value)}>"
     return f"{name}: {safe_header_value(value, MAX_VERBOSE_HEADER_LEN)}"
 
 
@@ -497,15 +508,20 @@ def _log_headers(marker: str, headers: Any) -> None:
 
 
 def _log_proxy_env() -> None:
-    def _read(*names: str) -> str:
+    def _read(*names: str, proxy_url: bool = False) -> str:
         for name in names:
             value = os.environ.get(name)
             if value:
-                # A proxy URL can embed credentials (http://user:pass@proxy).
+                # A proxy URL can embed credentials (http://user:pass@proxy). httpx
+                # also accepts it without a scheme, which urlsplit would read as a
+                # path, so give it one before scrubbing.
+                if proxy_url and "://" not in value:
+                    value = f"http://{value}"
                 return safe_display_url(value)
         return "(unset)"
 
-    _vlog(f"  env HTTPS_PROXY={_read('HTTPS_PROXY', 'https_proxy')} NO_PROXY={_read('NO_PROXY', 'no_proxy')}")
+    https_proxy = _read("HTTPS_PROXY", "https_proxy", proxy_url=True)
+    _vlog(f"  env HTTPS_PROXY={https_proxy} NO_PROXY={_read('NO_PROXY', 'no_proxy')}")
 
 
 def _body_summary(response: httpx.Response) -> str:
@@ -531,6 +547,24 @@ def _body_summary(response: httpx.Response) -> str:
     remaining = len(parsed) - len(names)
     rendered = ", ".join(names) + (f", ... (+{remaining} more)" if remaining > 0 else "")
     return f"{summary} keys=[{rendered}]"
+
+
+# h11 puts an illegal header value (a token with a stray CR, say) verbatim into
+# its exception text.
+_ILLEGAL_HEADER_VALUE_RE = re.compile(r"(Illegal header value )b?(['\"]).*?\2", re.DOTALL)
+
+
+def _transport_error_text(exc: Exception, credential: Credential) -> str:
+    """Exception text for a transport error with credential material removed.
+
+    The text itself is kept: ``doctor`` reads OpenSSL's wording from it to tell a
+    trust-store problem from an unreachable host.
+    """
+    text = _ILLEGAL_HEADER_VALUE_RE.sub(r"\1<redacted>", str(exc))
+    for secret in (credential.token, *credential.to_header().values()):
+        if secret:
+            text = text.replace(secret, "<redacted>")
+    return text
 
 
 def _retry_wait(response: httpx.Response, default_delay: float) -> float:

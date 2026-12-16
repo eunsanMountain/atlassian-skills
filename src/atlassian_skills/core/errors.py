@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
@@ -213,8 +214,40 @@ class RedirectInfo:
 
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# Directional controls and line/paragraph separators reorder or break a terminal
+# line without being control characters. Same set as attachment_io's display
+# escaping (not imported: attachment_io imports this module), plus U+2028/U+2029.
+_VISIBLY_ESCAPED_CODEPOINTS = frozenset(
+    {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x2028, 0x2029}
+)
 MAX_DISPLAY_URL_LEN = 300
 MAX_HEADER_VALUE_LEN = 256
+
+
+def sanitize_display_text(value: str, *, single_line: bool = True) -> str:
+    """Make server-controlled text safe to print to a terminal or an agent.
+
+    Drops C0/C1 control characters (ESC-based sequences lose their introducer and
+    become inert text), shows directional controls as ``\\uXXXX``, and with
+    ``single_line`` turns CR/LF into spaces so a field cannot forge extra output
+    rows. Tabs are kept.
+    """
+    out: list[str] = []
+    for character in value:
+        if character in "\r\n":
+            if single_line:
+                out.append(" ")
+            elif character == "\n":
+                out.append("\n")
+        elif character == "\t":
+            out.append(character)
+        elif ord(character) in _VISIBLY_ESCAPED_CODEPOINTS:
+            out.append(f"\\u{ord(character):04x}")
+        elif unicodedata.category(character) == "Cc":
+            continue
+        else:
+            out.append(character)
+    return "".join(out)
 
 
 def _truncate(text: str, max_len: int) -> str:
@@ -233,7 +266,7 @@ def safe_display_url(url: str | None) -> str:
     """
     if not url:
         return ""
-    cleaned = _CONTROL_RE.sub("", url).strip()
+    cleaned = _CONTROL_RE.sub("", sanitize_display_text(url)).strip()
     if not cleaned:
         return ""
     try:
@@ -241,9 +274,14 @@ def safe_display_url(url: str | None) -> str:
         host = parts.hostname or ""
         port = parts.port
     except ValueError:
-        # Malformed authority (bad port, stray brackets): keep the scheme-less
-        # remainder rather than leaking the original string unfiltered.
-        return _truncate(cleaned.split("?", 1)[0].split("#", 1)[0], MAX_DISPLAY_URL_LEN)
+        # Malformed authority (bad port, stray brackets): drop query, fragment and
+        # any userinfo rather than leaking the original string unfiltered.
+        remainder = cleaned.split("?", 1)[0].split("#", 1)[0]
+        scheme, separator, rest = remainder.partition("://")
+        if separator:
+            authority, slash, path = rest.partition("/")
+            remainder = f"{scheme}://{authority.rsplit('@', 1)[-1]}{slash}{path}"
+        return _truncate(remainder, MAX_DISPLAY_URL_LEN)
     if parts.scheme or parts.netloc:
         if ":" in host:  # IPv6 literal — urlsplit strips the brackets
             host = f"[{host}]"
@@ -254,6 +292,19 @@ def safe_display_url(url: str | None) -> str:
     return _truncate(cleaned, MAX_DISPLAY_URL_LEN)
 
 
+def strip_url_userinfo(url: str) -> str:
+    """Drop ``user:password@`` from a URL and keep everything else, query included.
+
+    For lines that must show the full request target (dry runs) or a configured
+    base URL, where :func:`safe_display_url` would remove too much.
+    """
+    scheme, separator, rest = url.partition("://")
+    if not separator:
+        return url
+    authority, slash, path = rest.partition("/")
+    return f"{scheme}://{authority.rsplit('@', 1)[-1]}{slash}{path}"
+
+
 def safe_header_value(value: str | None, max_len: int = MAX_HEADER_VALUE_LEN) -> str:
     """Strip control characters from a server-supplied header and cap its length.
 
@@ -262,7 +313,7 @@ def safe_header_value(value: str | None, max_len: int = MAX_HEADER_VALUE_LEN) ->
     """
     if not value:
         return ""
-    return _truncate(_CONTROL_RE.sub("", value).strip(), max_len)
+    return _truncate(sanitize_display_text(value).strip(), max_len)
 
 
 def request_context_line(err: AtlasError) -> str | None:
@@ -285,21 +336,20 @@ def _safe_server_message(body: Any, max_len: int = 500) -> str:
     if body is None:
         return ""
     if isinstance(body, dict):
-        msg = body.get("message", "")
+        msg: Any = body.get("message", "")
         if not msg:
             error_messages = body.get("errorMessages", [])
-            msg = error_messages[0] if error_messages else ""
+            msg = error_messages[0] if isinstance(error_messages, list) and error_messages else ""
         if not msg:
             errors = body.get("errors", {})
             if isinstance(errors, list):
-                msg = "; ".join(e.get("message", str(e)) for e in errors if isinstance(e, dict))
+                msg = "; ".join(str(e.get("message", e)) for e in errors if isinstance(e, dict))
             elif isinstance(errors, dict) and errors:
                 msg = "; ".join(f"{k}: {v}" for k, v in errors.items())
         text = str(msg)
     else:
         text = str(body)
-    # Strip control characters and truncate
-    text = text.replace("\n", " ").replace("\r", "").strip()
+    text = sanitize_display_text(text).strip()
     if len(text) > max_len:
         text = text[:max_len] + "..."
     return text
@@ -368,14 +418,14 @@ def http_error_to_atlas(
             if server_msg:
                 context["server_message"] = server_msg
         return ConflictError(
-            f"Conflict: {url}",
+            f"Conflict: {safe_display_url(url)}",
             hint="Use --if-version to check current version before updating",
             context=context or None,
             **kwargs,
         )
     if status == 429:
         return RateLimitError(
-            f"Rate limited: {url}",
+            f"Rate limited: {safe_display_url(url)}",
             hint="Retry after the indicated delay",
             **kwargs,
         )
