@@ -406,7 +406,12 @@ def compatibility_payload(
         if getattr(base_artifact, "source_storage_sha256", None) != _sha256(storage):
             raise ValueError("precomputed Markdown artifact does not belong to the assessed storage")
         try:
-            candidate = cfxmark.to_cfx_artifact(base_artifact.markdown, options=assessment_options).xhtml
+            # The Markdown is cfxmark's own rendering of this exact storage (hash
+            # checked above), so its preserved macros are the page's own. The fresh
+            # assessment trusts them the same way.
+            candidate = cfxmark.to_cfx_artifact(
+                base_artifact.markdown, options=assessment_options, trust_opaque=True
+            ).xhtml
         except Exception as error:  # noqa: BLE001 - the ordinary assessor uses the same fail-closed boundary
             report = cfxmark.CompatibilityReport(conversion_error=f"{type(error).__name__}: {error}")
         else:

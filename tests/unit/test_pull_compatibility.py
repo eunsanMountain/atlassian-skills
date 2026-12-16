@@ -603,3 +603,29 @@ def test_a_precomputed_artifact_is_reused_for_the_ragged_shape(monkeypatch: pyte
     payload = compatibility_payload("123", storage, base_artifact=artifact)
 
     assert payload["preservation_capability"] == "ragged-table-island-v1"
+
+
+def test_a_precomputed_artifact_grades_a_page_with_inline_macros_as_the_fresh_assessment_does() -> None:
+    """The reused artifact is the pull's own Markdown, so its preserved macros are trusted.
+
+    The fresh assessment regenerates from Markdown it produced itself and keeps the
+    macros it pulled. The precomputed branch must reach the same grade, or a push
+    preflight grades the same page differently from the pull that wrote the file.
+    """
+
+    import cfxmark
+
+    from atlassian_skills.confluence.compatibility import compatibility_payload
+
+    storage = (
+        '<p>see <ac:structured-macro ac:name="status" ac:schema-version="1" '
+        'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+        "</ac:structured-macro> end</p>"
+    )
+    artifact = cfxmark.to_md_artifact(storage, options=cfxmark.ConversionOptions(profile="editable"))
+
+    fresh = compatibility_payload("123", storage)
+    reused = compatibility_payload("123", storage, base_artifact=artifact)
+
+    assert reused["status"] == fresh["status"]
+    assert reused["findings"] == fresh["findings"]
