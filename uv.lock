@@ -36,7 +36,7 @@ wheels = [
 
 [[package]]
 name = "atlassian-skills"
-version = "0.4.4"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "cfxmark" },
@@ -71,7 +71,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cfxmark", specifier = ">=0.6.1,<0.6.2" },
+    { name = "cfxmark", specifier = ">=0.7.0,<0.7.1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "keyring", specifier = ">=24" },
     { name = "keyring", marker = "extra == 'keyring'", specifier = ">=24" },
@@ -180,15 +180,15 @@ wheels = [
 
 [[package]]
 name = "cfxmark"
-version = "0.6.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
     { name = "mistletoe" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/af/02/609ca79f8141884abe5bcd17e2581354a035e296bc9e695ff7b33f0ae359/cfxmark-0.6.1.tar.gz", hash = "sha256:71334f1426bfd9f125a8d6579671a242b1aca883e19e22a9cd8f917cc11bf0ba", size = 444614, upload-time = "2026-08-02T00:07:22.096Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/94/3b/10edcd85e118e2f20612b7f3f25c9e03d8369b63b0a8d11d472f4bc36a6c/cfxmark-0.7.0.tar.gz", hash = "sha256:d387ab48211ecb5993ce42b0f072f2abb01106921563b4c6681974f5757f16c9", size = 483622, upload-time = "2026-12-16T15:02:44.257Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/f2/fb5bebaa499702d901789b34d71f514926145f9996c91df83dcd62539b35/cfxmark-0.6.1-py3-none-any.whl", hash = "sha256:9f2118c20dbcece83028fad3d414989638ad9d8e1faf2eb38cd5218253f3b20f", size = 276813, upload-time = "2026-08-02T00:07:20.799Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/5c/3d872cec0f42e724ae87f76562c03516789d711d869f9e165ad1ab605373/cfxmark-0.7.0-py3-none-any.whl", hash = "sha256:7563922e3c7f17a108c89879fbfe891dfa62fb09a62340edd211020c0205182c", size = 292403, upload-time = "2026-12-16T15:02:42.785Z" },
 ]
 
 [[package]]

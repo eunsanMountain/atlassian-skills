@@ -588,8 +588,6 @@ atlassian-skills is a CLI re-implementation of mcp-atlassian's Jira and Confluen
 
 ## Development
 
-> `uv run pytest` does not work in this tree yet: `pyproject.toml` requires cfxmark 0.7.0 while `uv.lock` still pins 0.6.1 until 0.7.0 is on PyPI. Install the sibling checkout with `uv pip install --no-deps -e ../cfxmark` and run `uv run --no-sync pytest`.
-
 ```bash
 # Setup
 uv sync

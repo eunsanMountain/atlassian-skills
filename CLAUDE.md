@@ -10,8 +10,6 @@ A Python CLI + Claude Code Skill that lets LLM agents drive our internal Atlassi
 
 ## Build & Run
 
-> `uv run pytest` does not work in this tree yet: `pyproject.toml` requires cfxmark 0.7.0 while `uv.lock` still pins 0.6.1 until 0.7.0 is on PyPI. Install the sibling checkout with `uv pip install --no-deps -e ../cfxmark` and run `uv run --no-sync pytest`.
-
 > **Release evidence comes from a built wheel in a throwaway venv, never from this
 > working tree.** `uv run pytest` here measures the tree, which is not the artifact
 > anyone installs: it can pass over a packaging defect — missing package data, a broken
