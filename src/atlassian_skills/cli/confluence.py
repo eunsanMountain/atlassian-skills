@@ -16,6 +16,7 @@ from atlassian_skills.confluence.diagnostics import headline_for
 from atlassian_skills.confluence.migration_preflight import describe_migration_code
 from atlassian_skills.confluence.page_copy import copy_page as copy_confluence_page
 from atlassian_skills.confluence.read_projection import assess_read_projection
+from atlassian_skills.core.attachment_io import default_attachment_directory
 from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.config import get_profile, load_config
 from atlassian_skills.core.dryrun import display_command, format_dry_run
@@ -993,6 +994,9 @@ def attachment_download(
     ctx: typer.Context,
     att_id: str = typer.Argument(..., help="Attachment content ID"),
     output: str = typer.Option(..., "--output", "-o", help="Output file path"),
+    overwrite: bool = typer.Option(
+        False, "--overwrite", help="Replace the file if it already exists; its previous content is not kept"
+    ),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Download a single attachment."""
@@ -1000,7 +1004,7 @@ def attachment_download(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
-        path = client.download_attachment(att_id, output)
+        path = client.download_attachment(att_id, output, overwrite=overwrite)
         typer.echo(format_output({"downloaded": str(path)}, fmt))
     except AtlasError as e:
         _handle_error(e, fmt)
@@ -1015,7 +1019,12 @@ def attachment_download(
 def attachment_download_all(
     ctx: typer.Context,
     page_id: str = typer.Argument(..., help="Page ID"),
-    output_dir: str = typer.Option(".", "--output-dir", "-o", help="Output directory"),
+    output_dir: str | None = typer.Option(
+        None, "--output-dir", "-o", help="Output directory (default: ./atls-attachments/<PAGE_ID>/)"
+    ),
+    overwrite: bool = typer.Option(
+        False, "--overwrite", help="Replace files that already exist; their previous content is not kept"
+    ),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Download all attachments from a page."""
@@ -1023,7 +1032,8 @@ def attachment_download_all(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
-        paths = client.download_all_attachments(page_id, output_dir)
+        directory = output_dir if output_dir is not None else default_attachment_directory(page_id)
+        paths = client.download_all_attachments(page_id, directory, overwrite=overwrite)
         data = [{"downloaded": str(p)} for p in paths]
         typer.echo(format_output(data, fmt))
     except AtlasError as e:

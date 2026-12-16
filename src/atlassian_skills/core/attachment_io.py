@@ -170,6 +170,15 @@ def safe_attachment_filename(title: str, fallback_id: str) -> str:
     return safe[:180].rstrip(" .") or f"attachment_{fallback_id}"
 
 
+def default_attachment_directory(owner: str) -> Path:
+    """`./atls-attachments/<owner>/`: where a download goes when no directory is named.
+
+    The owner (an issue key or page id) becomes one directory name, made safe the
+    same way as a server filename, so it cannot name a path outside that folder.
+    """
+    return Path("atls-attachments") / safe_attachment_filename(owner, "unnamed")
+
+
 def allocate_attachment_filename(title: str, fallback_id: str, used_names: set[str]) -> str:
     """Allocate a case-insensitively unique safe filename and update ``used_names``."""
     safe_name = safe_attachment_filename(title, fallback_id)
@@ -243,6 +252,32 @@ def _assert_item_destination_unchanged(item: _BatchItem) -> None:
                 "actual_sha256": actual_hash,
             },
         )
+
+
+def _destinations_exist_error(paths: list[Path]) -> ValidationError:
+    names = ", ".join(str(path) for path in paths)
+    message = (
+        f"Attachment destination already exists: {names}"
+        if len(paths) == 1
+        else f"{len(paths)} attachment destinations already exist: {names}"
+    )
+    return ValidationError(
+        message,
+        hint="Pass --overwrite to replace them, or choose another output location.",
+        context={"reason": "attachment_destination_exists", "paths": [str(path) for path in paths]},
+    )
+
+
+def refuse_existing_destinations(destinations: Iterable[str | Path]) -> None:
+    """Refuse when any destination already exists, before its bytes are fetched.
+
+    A link or any other entry at the path counts as existing. The batch repeats the
+    check when the bytes are staged (`refuse_existing=True`), so this one only saves
+    the download.
+    """
+    existing = [Path(destination) for destination in destinations if os.path.lexists(destination)]
+    if existing:
+        raise _destinations_exist_error(existing)
 
 
 def _unique_part_path(capability: DirectoryCapability, prefix: str) -> Path:
@@ -404,8 +439,10 @@ def resolve_attachment_writer(directory: str | Path) -> AttachmentWriter:
 class AttachmentWriteBatch:
     """Stage attachment bytes and publish the complete batch with one writer."""
 
-    def __init__(self, writer: AttachmentWriter | None = None) -> None:
+    def __init__(self, writer: AttachmentWriter | None = None, *, refuse_existing: bool = False) -> None:
+        """`refuse_existing` refuses a destination that already exists instead of replacing it."""
         self._writer = writer
+        self._refuse_existing = refuse_existing
         self._capabilities = DirectoryCapabilityPool()
         self._writer_requested_directory: Path | None = None
         self._writer_capability: DirectoryCapability | None = None
@@ -458,6 +495,8 @@ class AttachmentWriteBatch:
         try:
             _assert_destination_safe(capability, output.name, output)
             before_exists = capability.leaf_exists(output.name)
+            if before_exists and self._refuse_existing:
+                raise _destinations_exist_error([output])
             before_hash = capability.sha256(output.name) if before_exists else None
             before_identity = capability.file_identity(output.name) if before_exists else None
             if self._writer is None:

@@ -546,7 +546,7 @@ def test_download_attachment_uses_unique_part_names(
 
     writer = AttachmentWriter(AttachmentWriterKind.NATIVE, tmp_path)
     client.download_attachment("att102", destination, download_link=download_link, writer=writer)
-    client.download_attachment("att102", destination, download_link=download_link, writer=writer)
+    client.download_attachment("att102", destination, download_link=download_link, writer=writer, overwrite=True)
 
     assert len(part_source_names) == 2
     assert len(set(part_source_names)) == 2
@@ -583,7 +583,7 @@ def test_download_attachment_replace_failure_preserves_destination_and_cleans_pa
 
     with pytest.raises(AtlasError) as exc_info:
         writer = AttachmentWriter(AttachmentWriterKind.NATIVE, tmp_path)
-        client.download_attachment("att103", destination, download_link=download_link, writer=writer)
+        client.download_attachment("att103", destination, download_link=download_link, writer=writer, overwrite=True)
 
     assert str(destination) in str(exc_info.value)
     assert exc_info.value.__cause__ is replace_error
@@ -618,7 +618,7 @@ def test_download_attachment_preserves_existing_file_mode(client: ConfluenceClie
     destination.write_bytes(b"original-content")
     destination.chmod(0o640)
 
-    client.download_attachment("att105", destination, download_link=download_link)
+    client.download_attachment("att105", destination, download_link=download_link, overwrite=True)
 
     assert destination.read_bytes() == b"replacement-content"
     assert stat.S_IMODE(destination.stat().st_mode) == 0o640

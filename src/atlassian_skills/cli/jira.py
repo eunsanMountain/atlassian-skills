@@ -7,6 +7,7 @@ from typing import Any
 
 import typer
 
+from atlassian_skills.core.attachment_io import default_attachment_directory
 from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.client import numeric_path_segment, path_segment
 from atlassian_skills.core.config import get_profile, load_config
@@ -1065,7 +1066,7 @@ def attachment_list(
 
 
 # ---------------------------------------------------------------------------
-# attachment download <key> [--output-dir]
+# attachment download <key> [--output-dir] [--overwrite]
 # ---------------------------------------------------------------------------
 
 
@@ -1073,7 +1074,12 @@ def attachment_list(
 def attachment_download(
     ctx: typer.Context,
     key: str = typer.Argument(..., help="Issue key"),
-    output_dir: str = typer.Option(".", "--output-dir", "-o", help="Directory to save attachments"),
+    output_dir: str | None = typer.Option(
+        None, "--output-dir", "-o", help="Directory to save attachments (default: ./atls-attachments/<KEY>/)"
+    ),
+    overwrite: bool = typer.Option(
+        False, "--overwrite", help="Replace files that already exist; their previous content is not kept"
+    ),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Download attachments for an issue."""
@@ -1081,7 +1087,8 @@ def attachment_download(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
-        paths = client.download_attachments(key, output_dir)
+        directory = output_dir if output_dir is not None else default_attachment_directory(key)
+        paths = client.download_attachments(key, directory, overwrite=overwrite)
         typer.echo(format_output([{"downloaded": str(path)} for path in paths], fmt), err=False)
     except AtlasError as e:
         _handle_error(e, fmt)

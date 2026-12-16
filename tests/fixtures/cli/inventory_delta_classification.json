@@ -30,6 +30,35 @@
     "reason": "Present only in the withdrawn 0.3.0 candidate (2e765e2). Never published, so removing it carries no public compatibility debt. File-first consent replaces it."
   },
   "entries": {
+    "confluence attachment download": {
+      "classification": "changed",
+      "params": {
+        "overwrite": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "A destination file that already exists is now refused, before anything is downloaded; this flag replaces it as before. Without it, the command never replaces a file."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Refuses an existing output file unless `--overwrite` is given."
+    },
+    "confluence attachment download-all": {
+      "classification": "changed",
+      "params": {
+        "overwrite": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "A destination file that already exists is now refused, before anything is downloaded; this flag replaces it as before. Without it, the command never replaces a file."
+        },
+        "output_dir": {
+          "classification": "changed",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "The default directory changed from `.` to `./atls-attachments/<PAGE_ID>/`, so a download without `--output-dir` no longer writes into the working directory. An explicit `--output-dir` is unchanged."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Refuses existing files unless `--overwrite` is given, and downloads into a page-named directory by default."
+    },
     "confluence page copy": {
       "classification": "added",
       "plan_ref": "5.9",
@@ -341,6 +370,23 @@
       },
       "plan_ref": "0.3.1 corp-network, T4 / GitHub #18",
       "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira attachment download": {
+      "classification": "changed",
+      "params": {
+        "overwrite": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "A destination file that already exists is now refused, before anything is downloaded; this flag replaces it as before. Without it, the command never replaces a file."
+        },
+        "output_dir": {
+          "classification": "changed",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "The default directory changed from `.` to `./atls-attachments/<KEY>/`, so a download without `--output-dir` no longer writes into the working directory. An explicit `--output-dir` is unchanged."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Refuses existing files unless `--overwrite` is given, and downloads into an issue-named directory by default."
     },
     "jira issue create": {
       "classification": "changed",

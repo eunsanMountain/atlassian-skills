@@ -7,6 +7,7 @@ from typing import Any
 from atlassian_skills.core.attachment_io import (
     AttachmentWriteBatch,
     allocate_attachment_filename,
+    refuse_existing_destinations,
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
@@ -724,18 +725,22 @@ class JiraClient(BaseClient):
         items: list[dict[str, Any]] = data.get("fields", {}).get("attachment", data.get("attachments", []))
         return [JiraAttachment.model_validate(a) for a in items]
 
-    def download_attachments(self, key: str, output_dir: str | Path) -> list[Path]:
-        """Download every attachment for an issue to output_dir."""
+    def download_attachments(self, key: str, output_dir: str | Path, *, overwrite: bool = False) -> list[Path]:
+        """Download every attachment for an issue to output_dir.
+
+        An existing file at a destination is refused before anything is fetched,
+        unless `overwrite` is set.
+        """
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         resolved_out_dir = out_dir.resolve()
         writer = resolve_attachment_writer(out_dir)
-        batch = AttachmentWriteBatch(writer)
+        batch = AttachmentWriteBatch(writer, refuse_existing=not overwrite)
         paths: list[Path] = []
         used_names: set[str] = set()
         try:
-            attachments = self.get_attachment_content(key)
-            for attachment in attachments:
+            planned: list[tuple[JiraAttachment, str, Path]] = []
+            for attachment in self.get_attachment_content(key):
                 safe_name = allocate_attachment_filename(attachment.filename, attachment.id, used_names)
                 destination = out_dir / safe_name
                 if not destination.resolve().is_relative_to(resolved_out_dir):
@@ -744,7 +749,11 @@ class JiraClient(BaseClient):
                     raise ValidationError(
                         f"Attachment {attachment.id} ({attachment.filename}) does not provide a content URL"
                     )
-                content = self.get_attachment_bytes(attachment.content, media_type=attachment.mime_type)
+                planned.append((attachment, attachment.content, destination))
+            if not overwrite:
+                refuse_existing_destinations(destination for _, _, destination in planned)
+            for attachment, content_url, destination in planned:
+                content = self.get_attachment_bytes(content_url, media_type=attachment.mime_type)
                 batch.add(destination, content)
                 paths.append(destination)
             batch.commit()

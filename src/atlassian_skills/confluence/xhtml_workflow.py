@@ -27,6 +27,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import re
+import stat
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,7 @@ from atlassian_skills.confluence.sidecar import (
     write_sidecar,
 )
 from atlassian_skills.core.attachment_io import atomic_write_bytes
-from atlassian_skills.core.errors import StaleError, ValidationError
+from atlassian_skills.core.errors import ConflictError, StaleError, ValidationError
 from atlassian_skills.core.site_identity import same_site
 
 #: Declared so a fragment of Confluence storage parses on its own. The server
@@ -131,6 +132,37 @@ def _transfer_authority(anchor: Path, page_id: str, *, to: str) -> list[dict[str
 # --------------------------------------------------------------------------
 
 
+def _refuse_unowned_output(output_path: Path, *, page_id: str, site: str) -> None:
+    """Refuse to replace a file unless it is an unchanged pull of this page from this site.
+
+    The rule `confluence page md pull` keeps: overwrite only what an earlier pull
+    wrote and nobody edited since. Links and other non-ordinary entries are left to
+    the writer, which refuses them.
+    """
+
+    try:
+        info = output_path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return
+    try:
+        sidecar: Sidecar | None = read_xhtml_sidecar(output_path, page_id=page_id)
+    except SidecarUnusable:
+        sidecar = None
+    if (
+        sidecar is None
+        or sidecar.authority != "xhtml"
+        or not same_site(sidecar.site, site)
+        or sidecar.remote_storage_sha256 != f"sha256:{hashlib.sha256(output_path.read_bytes()).hexdigest()}"
+    ):
+        raise ConflictError(
+            f"Output already exists and is not an unchanged pull of this page: {output_path}",
+            hint="Choose another output path, or move the existing file away first.",
+            context={"reason": "output_conflict", "path": str(output_path)},
+        )
+
+
 def pull_xhtml(client: Any, page_id: str, *, output_path: Path) -> dict[str, Any]:
     """Write the storage document and the record of what it was pulled from.
 
@@ -141,10 +173,11 @@ def pull_xhtml(client: Any, page_id: str, *, output_path: Path) -> dict[str, Any
     page = client.get_page(page_id)
     storage = getattr(page, "body_storage", None) or ""
     version = _page_version(page)
+    site = getattr(client, "base_url", "") or ""
 
+    _refuse_unowned_output(output_path, page_id=page_id, site=site)
     atomic_write_bytes(output_path, storage.encode("utf-8"))
 
-    site = getattr(client, "base_url", "") or ""
     sidecar = Sidecar(
         page_id=page_id,
         site=site,

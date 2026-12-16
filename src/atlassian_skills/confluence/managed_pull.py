@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -19,7 +20,7 @@ from atlassian_skills.confluence.asset_sync import (
 from atlassian_skills.confluence.compatibility import compatibility_payload
 from atlassian_skills.confluence.preservation import ragged_protected_table_paths
 from atlassian_skills.confluence.sidecar import Sidecar, sidecar_path
-from atlassian_skills.core.attachment_io import allocate_attachment_filename
+from atlassian_skills.core.attachment_io import allocate_attachment_filename, safe_attachment_filename
 from atlassian_skills.core.errors import ConflictError, ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
 from atlassian_skills.core.managed_file import read_managed_utf8, resolve_managed_asset_path
@@ -67,6 +68,15 @@ class PreparedPortablePull:
     #: for it again after the pull would cost a round trip and could see a
     #: different version.
     compatibility: dict[str, Any] = field(default_factory=dict)
+
+
+#: Endings of the records atls keeps beside a document. A downloaded asset never
+#: takes one, so it cannot stand in for a record.
+_RECORD_SUFFIXES = (".atls.json", ".atls.op.json")
+
+
+def _same_directory(left: Path, right: Path) -> bool:
+    return os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
 
 
 def _sha256(value: bytes) -> str:
@@ -481,6 +491,12 @@ def prepare_portable_pull(
             "--asset-dir cannot be combined with --no-assets",
             context={"reason": "asset_option_conflict"},
         )
+    if asset_dir is not None and _same_directory(asset_dir, output_path.parent):
+        raise ValidationError(
+            "--asset-dir must not be the directory that holds the Markdown file",
+            hint="Use a subdirectory, such as the default <name>.assets beside the file.",
+            context={"reason": "asset_directory_is_document_directory"},
+        )
     effective_asset_dir = asset_dir or output_path.with_name(f"{output_path.stem}.assets")
 
     page = page if page is not None else client.get_page(page_id)
@@ -554,6 +570,14 @@ def prepare_portable_pull(
                     context={"reason": "asset_identity_conflict", "filename": remote_name, "matches": len(matches)},
                 )
             attachment = matches[0]
+            if not no_assets and safe_attachment_filename(remote_name, str(attachment.id)).casefold().endswith(
+                _RECORD_SUFFIXES
+            ):
+                raise ValidationError(
+                    "An attachment name ends like an atls record file, so it is not saved locally",
+                    hint="Rename the attachment on the page, or pull with --no-assets.",
+                    context={"reason": "unsafe_asset_name", "filename": remote_name},
+                )
             download_link = attachment.links.download if getattr(attachment, "links", None) else None
             content = client.fetch_attachment_bytes(attachment.id, download_link)
             if no_assets:

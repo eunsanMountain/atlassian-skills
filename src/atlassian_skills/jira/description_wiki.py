@@ -24,11 +24,14 @@ description that changed while `updated` did not is still refused.
 
 from __future__ import annotations
 
+import hashlib
+import stat
 from pathlib import Path
 from typing import Any
 
 from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
+from atlassian_skills.core.site_identity import same_site
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
     assert_bound_issue,
@@ -42,10 +45,45 @@ from atlassian_skills.jira.description_io import attachment_identity, read_exact
 from atlassian_skills.jira.description_push import CONCURRENCY_DISCLOSURE
 
 
+def refuse_unowned_output(output_path: Path, *, issue_id: str, site: str) -> None:
+    """Refuse to replace a file unless it is an unchanged pull of this issue from this site.
+
+    The same rule `confluence page md pull` keeps: a pull may overwrite only what an
+    earlier pull wrote and nobody edited since. Anything else -- an unrelated file, a
+    file with local edits, or one bound to another issue or site -- is left alone.
+    Links and other non-ordinary entries are left to the writer, which refuses them.
+    """
+
+    try:
+        info = output_path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return
+    binding = read_binding(output_path)
+    base = None
+    if binding is not None:
+        base = binding.source_sha256 if binding.authority == "wiki" else source_sha256(binding.base_markdown)
+    if (
+        binding is None
+        or not binding.issue_id
+        or binding.issue_id != issue_id
+        or not same_site(binding.site, site)
+        or (binding.authority != "wiki" and not binding.base_markdown)
+        or base != f"sha256:{hashlib.sha256(output_path.read_bytes()).hexdigest()}"
+    ):
+        raise ConflictError(
+            f"Output already exists and is not an unchanged pull of this issue: {output_path}",
+            hint="Choose another output path, or move the existing file away first.",
+            context={"reason": "output_conflict", "path": str(output_path)},
+        )
+
+
 def pull_wiki(client: Any, key: str, *, output_path: Path, site: str = "") -> dict[str, Any]:
     """Write the description exactly as Jira stores it, plus its binding."""
 
     fields, description = read_issue(client, key)
+    refuse_unowned_output(output_path, issue_id=str(fields["id"]), site=site)
     # Bytes, not text. A description holding CRLF must come back byte-identical:
     # letting Python translate line endings would make the file differ from what
     # the hash was taken over, and every later stale check a false alarm.

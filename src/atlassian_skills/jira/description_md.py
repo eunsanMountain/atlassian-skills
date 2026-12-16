@@ -47,6 +47,7 @@ from atlassian_skills.jira.description_io import (
     read_exact,
     read_issue,
 )
+from atlassian_skills.jira.description_wiki import refuse_unowned_output
 from atlassian_skills.jira.read_projection import assess_jira_read
 
 
@@ -137,6 +138,7 @@ def pull_md(client: Any, key: str, *, output_path: Path, site: str = "") -> dict
             },
         )
 
+    refuse_unowned_output(output_path, issue_id=str(fields["id"]), site=site)
     atomic_write_bytes(output_path, markdown.encode("utf-8"))
     write_binding(
         output_path,

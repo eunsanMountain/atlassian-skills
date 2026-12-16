@@ -19,6 +19,7 @@ from atlassian_skills.core.attachment_io import (
     AttachmentWriteBatch,
     AttachmentWriter,
     allocate_attachment_filename,
+    refuse_existing_destinations,
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
@@ -362,6 +363,7 @@ class ConfluenceClient(BaseClient):
         *,
         download_link: str | None = None,
         writer: AttachmentWriter | None = None,
+        overwrite: bool = False,
     ) -> Path:
         """Download a single attachment.
 
@@ -370,10 +372,15 @@ class ConfluenceClient(BaseClient):
         fetched first to obtain the correct download path.  The previous
         ``/rest/api/content/{id}/download`` endpoint does not exist on
         Server/DC — see GitHub issue #1.
+
+        An existing file at *output_path* is refused before anything is fetched,
+        unless *overwrite* is set.
         """
         out = Path(output_path)
+        if not overwrite:
+            refuse_existing_destinations([out])
         out.parent.mkdir(parents=True, exist_ok=True)
-        batch = AttachmentWriteBatch(writer or resolve_attachment_writer(out.parent))
+        batch = AttachmentWriteBatch(writer or resolve_attachment_writer(out.parent), refuse_existing=not overwrite)
         try:
             batch.bind_directory(out.parent)
             content = self.fetch_attachment_bytes(att_id, download_link)
@@ -398,21 +405,29 @@ class ConfluenceClient(BaseClient):
                 raise NotFoundError(f"No download link found for attachment {att_id}")
         return self.get_attachment_bytes(download_link)
 
-    def download_all_attachments(self, page_id: str, output_dir: str | Path) -> list[Path]:
-        """Download all attachments for a page to output_dir."""
+    def download_all_attachments(self, page_id: str, output_dir: str | Path, *, overwrite: bool = False) -> list[Path]:
+        """Download all attachments for a page to output_dir.
+
+        An existing file at a destination is refused before anything is fetched,
+        unless *overwrite* is set.
+        """
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         writer = resolve_attachment_writer(out_dir)
-        batch = AttachmentWriteBatch(writer)
+        batch = AttachmentWriteBatch(writer, refuse_existing=not overwrite)
         paths: list[Path] = []
         used_names: set[str] = set()
         try:
-            attachments = self.list_attachments(page_id)
-            for att in attachments:
+            planned: list[tuple[Attachment, Path]] = []
+            for att in self.list_attachments(page_id):
                 safe_name = allocate_attachment_filename(att.title, att.id, used_names)
                 dest = out_dir / safe_name
                 if not dest.resolve().is_relative_to(out_dir.resolve()):
                     raise ValueError(f"Path traversal detected in attachment title: {att.title!r}")
+                planned.append((att, dest))
+            if not overwrite:
+                refuse_existing_destinations(dest for _, dest in planned)
+            for att, dest in planned:
                 content = self.fetch_attachment_bytes(att.id, att.links.download if att.links else None)
                 batch.add(dest, content)
                 paths.append(dest)
