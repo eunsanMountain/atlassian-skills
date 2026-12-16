@@ -228,7 +228,7 @@ class TestUpgradePipx:
             "--upgrade",
             "atlassian-skills",
         ]
-        assert "pipx` is not beside it" in result.output
+        assert "pipx` was not found" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +343,9 @@ class TestUpgradeResolution:
         assert result.exit_code == 0
         assert commands[0] == [str(uv), "tool", "upgrade", "atlassian-skills"]
 
-    def test_uv_found_only_elsewhere_on_path_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_uv_found_only_elsewhere_on_path_is_used_and_named(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import atlassian_skills.cli.upgrade as upgrade_mod
 
         self._layout(tmp_path, monkeypatch)
@@ -352,11 +354,30 @@ class TestUpgradeResolution:
 
         result = runner.invoke(app, ["upgrade"])
 
+        assert result.exit_code == 0
+        assert commands[0] == ["/elsewhere/on/path/uv", "tool", "upgrade", "atlassian-skills"]
+        assert "/elsewhere/on/path/uv" in result.output
+
+    def test_uv_found_in_the_current_directory_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        self._layout(tmp_path, monkeypatch)
+        commands = self._record(monkeypatch)
+        checkout = tmp_path / "checkout"
+        planted = _executable(checkout / "uv")
+        monkeypatch.chdir(checkout)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: str(planted) if name == "uv" else None)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
+
+        result = runner.invoke(app, ["upgrade"])
+
         assert result.exit_code == 1
         assert commands == []
         assert "uv tool upgrade atlassian-skills" in result.output
 
-    def test_pipx_found_only_elsewhere_on_path_is_not_run(
+    def test_pipx_found_only_elsewhere_on_path_is_used_and_named(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import atlassian_skills.cli.upgrade as upgrade_mod
@@ -368,8 +389,8 @@ class TestUpgradeResolution:
         result = runner.invoke(app, ["upgrade"])
 
         assert result.exit_code == 0
-        assert commands[0] == [sys.executable, "-m", "pip", "install", "--upgrade", "atlassian-skills"]
-        assert all(not command[0].startswith("/elsewhere") for command in commands)
+        assert commands[0] == ["/elsewhere/on/path/pipx", "upgrade", "atlassian-skills"]
+        assert "/elsewhere/on/path/pipx" in result.output
 
 
 def test_the_refresh_module_is_runnable() -> None:

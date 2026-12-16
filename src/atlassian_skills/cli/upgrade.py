@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -81,10 +82,13 @@ def _install_dirs() -> list[Path]:
 
 
 def _find_installer(name: str) -> str | None:
-    """`name` from this install's own directories, never from elsewhere on PATH.
+    """`name` from this install's own directories, else from PATH with a notice.
 
-    Checked by hand rather than with `shutil.which(path=...)`, which on Windows also
-    searches the current directory.
+    The install's directories are checked by hand rather than with
+    `shutil.which(path=...)`, which on Windows also searches the current
+    directory. The PATH fallback is announced so the user sees which program
+    runs, and one found in the current directory is never used: a checkout can
+    plant it there.
     """
     suffixes = (".exe", "") if sys.platform == "win32" else ("",)
     for directory in _install_dirs():
@@ -92,7 +96,11 @@ def _find_installer(name: str) -> str | None:
             candidate = directory / f"{name}{suffix}"
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return str(candidate)
-    return None
+    found = shutil.which(name)
+    if not found or Path(found).absolute().parent == Path.cwd().absolute():
+        return None
+    typer.echo(f"Using `{name}` found on PATH: {found}")
+    return found
 
 
 def _require_installer(name: str, command: str) -> str:
@@ -101,7 +109,7 @@ def _require_installer(name: str, command: str) -> str:
         return path
     searched = ", ".join(str(directory) for directory in _install_dirs())
     typer.echo(
-        f"`{name}` was not found beside this atls install ({searched}). "
+        f"`{name}` was not found beside this atls install ({searched}) or on PATH outside the current directory. "
         f"Run `{command}` yourself, then `atls setup --skills-only`.",
         err=True,
     )
@@ -136,7 +144,7 @@ def upgrade(
             _run_checked([pipx, "upgrade", PACKAGE_NAME], step_name="pipx upgrade", tls_hint=True)
         else:
             typer.echo(
-                "Detected a pipx install but `pipx` is not beside it — falling back to "
+                "Detected a pipx install but `pipx` was not found — falling back to "
                 "`pip install --upgrade` inside the pipx venv.",
             )
             _run_checked(

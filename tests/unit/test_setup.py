@@ -81,7 +81,7 @@ class TestInstall:
 
 @pytest.mark.skipif(os.name != "posix", reason="symlink creation needs POSIX privileges")
 class TestSetupDoesNotFollowLinks:
-    """A link at a setup target is reported and left alone, never written through."""
+    """A link at a setup target that leaves the home directory is reported and left alone."""
 
     def _victim(self, tmp_path: Path) -> Path:
         victim = tmp_path / "outside" / "victim.md"
@@ -130,6 +130,46 @@ class TestSetupDoesNotFollowLinks:
 
         assert "skipped" in msg
         assert victim.read_bytes() == b"keep-me"
+        assert claude_md.is_symlink()
+
+
+class TestSetupFollowsLinksInsideHome:
+    """Dotfile managers link these files into a repository under the home directory."""
+
+    def test_install_updates_the_linked_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        managed = tmp_path / "dotfiles" / "SKILL.md"
+        managed.parent.mkdir()
+        managed.write_text("# Old content", encoding="utf-8")
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / ".claude" / "skills" / "SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.symlink_to(managed)
+
+        msg = _install(source, target)
+
+        assert "updated" in msg and str(managed) in msg
+        assert managed.read_text(encoding="utf-8") == "# New content"
+        assert target.is_symlink()
+
+    def test_block_injection_updates_the_linked_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import atlassian_skills.cli.setup as setup_mod
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        managed = tmp_path / "vault" / "CLAUDE.md"
+        managed.parent.mkdir()
+        managed.write_text("# My rules\n", encoding="utf-8")
+        claude_md = tmp_path / ".claude" / "CLAUDE.md"
+        claude_md.parent.mkdir()
+        claude_md.symlink_to(managed)
+        monkeypatch.setattr(setup_mod, "_get_claude_md_path", lambda: claude_md)
+
+        msg = _inject_claude_md_block()
+
+        assert str(managed) in msg
+        assert managed.read_text(encoding="utf-8").startswith("# My rules")
+        assert "ATLS-CLAUDE:START" in managed.read_text(encoding="utf-8")
         assert claude_md.is_symlink()
 
 
