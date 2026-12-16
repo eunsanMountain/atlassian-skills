@@ -860,6 +860,7 @@ _NOT_CONTENT_BEARING = {
     "core/client.py": "HTTP status; the URL is scrubbed at to_dict",
     "core/config.py": "the local config path and a fixed reason; never a URL or a credential command",
     "core/directory_capability.py": "filesystem capability probes",
+    "core/format/markdown.py": "the size limit refusal: input kind, byte, element or line counts and limits",
     "core/file_identity.py": "size, mtime and inode",
     "core/managed_file.py": "path and encoding failure position",
     "core/pagination.py": "page counts and limits",

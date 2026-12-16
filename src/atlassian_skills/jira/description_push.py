@@ -44,6 +44,7 @@ from typing import Any
 import cfxmark
 
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
     assert_bound_issue,
@@ -349,6 +350,7 @@ def push_md(
             },
         )
 
+    assert_conversion_input_size(markdown, kind="markdown")
     candidate = build_candidate(markdown)
     pending = _read_journal(path)
 

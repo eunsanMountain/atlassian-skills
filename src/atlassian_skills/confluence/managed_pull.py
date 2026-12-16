@@ -23,6 +23,7 @@ from atlassian_skills.confluence.sidecar import Sidecar, sidecar_path
 from atlassian_skills.core.attachment_io import allocate_attachment_filename, safe_attachment_filename
 from atlassian_skills.core.errors import ConflictError, ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.core.managed_file import read_managed_utf8, resolve_managed_asset_path
 from atlassian_skills.core.managed_manifest import (
     CURRENT_MANAGED_MANIFEST_VERSION,
@@ -514,6 +515,7 @@ def prepare_portable_pull(
 
     page = page if page is not None else client.get_page(page_id)
     storage = page.body_storage or ""
+    assert_conversion_input_size(storage, kind="storage")
     version = _page_version(page)
     artifact = cfxmark.to_md_artifact(
         storage,

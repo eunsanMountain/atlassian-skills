@@ -22,6 +22,55 @@ JIRA_CODE_LANGUAGE_MAP: dict[str, str] = {
 
 _MARKDOWN_FENCE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 
+#: Ceilings on one document handed to the converter by a publish or pull workflow.
+#: A safety net, not a speed fix: conversion time grows faster than the input in some
+#: shapes, so a document far beyond any real page has to fail at once with a reason
+#: rather than run for an hour. Measured 2026-12-16 with cfxmark 0.7.0 pre-release,
+#: managed `to_md_artifact` on real pages: 25 KB / 531 elements 0.5 s; 64 KB / 1,017
+#: elements 1.1 s; 66 KB / 1,353 elements 19 s; 147 KB / 5,734 elements (Markdown
+#: 110 KB, 1,262 lines) 11.5 s, and the same page doubled 34 s. The limits sit 3.5x
+#: (elements) and 7x (bytes) above the largest of those. Raise them once the converter
+#: is linear.
+MAX_CONVERSION_INPUT_BYTES = 1024 * 1024
+MAX_STORAGE_ELEMENTS = 20_000
+MAX_TEXT_LINES = 20_000
+
+_ELEMENT_START_RE = re.compile(r"<[A-Za-z]")
+
+_INPUT_LIMIT_HINTS = {
+    "storage": (
+        "Split the page, or edit it with the storage workflow (confluence page xhtml pull/push), "
+        "which does not convert."
+    ),
+    "markdown": "Split the document into smaller pages, or publish it as storage XHTML.",
+    "jira_wiki": "Edit the description with the exact wiki workflow (jira issue description wiki pull/push).",
+}
+
+
+def assert_conversion_input_size(text: str, *, kind: Literal["storage", "markdown", "jira_wiki"]) -> None:
+    """Refuse a document too large to convert in bounded time, before the converter sees it."""
+
+    size = len(text.encode("utf-8"))
+    if kind == "storage":
+        count, limit, unit = len(_ELEMENT_START_RE.findall(text)), MAX_STORAGE_ELEMENTS, "elements"
+    else:
+        count, limit, unit = text.count("\n") + 1, MAX_TEXT_LINES, "lines"
+    if size <= MAX_CONVERSION_INPUT_BYTES and count <= limit:
+        return
+    raise ValidationError(
+        f"The {kind.replace('_', ' ')} document is too large to convert safely "
+        f"({size} bytes, {count} {unit}; limits {MAX_CONVERSION_INPUT_BYTES} bytes, {limit} {unit})",
+        hint=_INPUT_LIMIT_HINTS[kind],
+        context={
+            "reason": "conversion_input_too_large",
+            "input": kind,
+            "bytes": size,
+            "max_bytes": MAX_CONVERSION_INPUT_BYTES,
+            unit: count,
+            f"max_{unit}": limit,
+        },
+    )
+
 
 @dataclass(frozen=True)
 class JiraMarkdownResult:

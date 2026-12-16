@@ -43,6 +43,7 @@ from atlassian_skills.confluence.proof_mootness import Mootness, assess_proof_mo
 from atlassian_skills.confluence.sidecar import read_authority
 from atlassian_skills.core.errors import StaleError, ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.core.managed_file import read_managed_utf8, resolve_managed_asset_path
 from atlassian_skills.core.managed_manifest import (
     ManagedAssetRecord,
@@ -1324,6 +1325,8 @@ def build_managed_preflight(
 
     page = client.get_page(page_id)
     source_storage = page.body_storage or ""
+    assert_conversion_input_size(source_storage, kind="storage")
+    assert_conversion_input_size(document.content, kind="markdown")
     remote_version = _page_version(page)
     remote_storage_sha256 = _remote_storage_hash(source_storage)
     if (remote_version, remote_storage_sha256) != (manifest.remote_version, manifest.remote_storage):

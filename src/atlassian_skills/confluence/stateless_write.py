@@ -45,6 +45,7 @@ from atlassian_skills.core.errors import (
     ValidationError,
     consent_retry_action,
 )
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.core.site_identity import site_fingerprint
 
 _EMPTY_MIGRATION_REPORT: dict[str, Any] = {
@@ -319,6 +320,7 @@ def build_source_conversion(markdown: str, *, uploadable: frozenset[str] = froze
     from atlassian_skills.core.format.markdown import _line_ending_warnings
 
     _assert_push_safe_source(markdown)
+    assert_conversion_input_size(markdown, kind="markdown")
     try:
         artifact = cfxmark.to_cfx_artifact(markdown)
         cfxmark.validate_cfx_artifact(artifact)
@@ -762,6 +764,8 @@ def build_page_update_preflight(
     remote_storage = getattr(page, "body_storage", None)
     if not isinstance(remote_storage, str):
         raise ValidationError("Confluence page storage body is missing", context={"reason": "storage_missing"})
+    assert_conversion_input_size(remote_storage, kind="storage")
+    assert_conversion_input_size(body, kind="markdown" if body_format == "md" else "storage")
     remote_version = _page_version(page)
     if if_version is not None and remote_version != if_version:
         raise StaleError(
@@ -1222,6 +1226,7 @@ def create_page_stateless(
                 },
             )
     else:
+        assert_conversion_input_size(body, kind="storage")
         try:
             cfxmark.to_md_artifact(body)
         except (cfxmark.CfxmarkError, TypeError, ValueError) as error:

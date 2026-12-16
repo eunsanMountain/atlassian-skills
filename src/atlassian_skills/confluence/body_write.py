@@ -42,6 +42,7 @@ from atlassian_skills.core.errors import (
     ValidationError,
     consent_retry_action,
 )
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.core.managed_file import read_managed_utf8_bound
 from atlassian_skills.core.managed_manifest import (
     CURRENT_MANAGED_MANIFEST_VERSION,
@@ -427,6 +428,8 @@ def _expected_full_migration_equivalent(
         attachment_filename_map=filename_map,
     )
     remote_storage = page.body_storage or ""
+    assert_conversion_input_size(remote_storage, kind="storage")
+    assert_conversion_input_size(content, kind="markdown")
     try:
         artifact = cfxmark.to_md_artifact(remote_storage, options=options)
         references = {asset.remote_name: asset.src for asset in assets}

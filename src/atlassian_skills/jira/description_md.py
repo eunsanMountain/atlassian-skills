@@ -33,6 +33,7 @@ import cfxmark
 
 from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import NotFoundError, ValidationError
+from atlassian_skills.core.format.markdown import assert_conversion_input_size
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
     binding_path,
@@ -99,6 +100,7 @@ def pull_md(client: Any, key: str, *, output_path: Path, site: str = "") -> dict
     """Write the description as Markdown, but only if it could go back."""
 
     fields, wiki = read_issue(client, key)
+    assert_conversion_input_size(wiki, kind="jira_wiki")
     markdown, report, failed = _convert(wiki)
     grade = grade_description(wiki, read_report=report, conversion_failed=failed)
 
