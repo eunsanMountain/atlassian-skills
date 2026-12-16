@@ -45,23 +45,23 @@ def _attachments(download: str, next_link: str | None = None) -> dict[str, objec
 
 
 ESCAPING_LINKS = [
-    "/../../admin/x",
-    "/download/../../admin/x",
-    "/%2e%2e/admin/x",
-    "/download/%2E%2E/%2e%2e/admin/x",
-    "/download\\..\\..\\admin\\x",
-    "https://h.example.com/admin/x",
-    "https://h.example.com/wiki/../admin/x",
+    "/../../outside/x",
+    "/download/../../outside/x",
+    "/%2e%2e/outside/x",
+    "/download/%2E%2E/%2e%2e/outside/x",
+    "/download\\..\\..\\outside\\x",
+    "https://h.example.com/outside/x",
+    "https://h.example.com/wiki/../outside/x",
     "https://h.example.com/wikiother/x",
-    "//h.example.com/admin/x",
+    "//h.example.com/outside/x",
 ]
 
 
 @pytest.mark.parametrize("link", ESCAPING_LINKS)
 @respx.mock
 def test_a_confluence_download_link_outside_the_base_path_is_not_requested(link: str) -> None:
-    outside = respx.route(host="h.example.com", path__regex=r"^/(admin|wikiother)/").mock(
-        return_value=httpx.Response(200, content=b"admin page")
+    outside = respx.route(host="h.example.com", path__regex=r"^/(outside|wikiother)/").mock(
+        return_value=httpx.Response(200, content=b"outside page")
     )
     client = ConfluenceClient(WIKI, CRED)
 
@@ -84,9 +84,9 @@ def test_a_confluence_download_link_under_the_base_path_is_fetched(link: str) ->
 @respx.mock
 def test_a_confluence_next_page_link_outside_the_base_path_is_not_requested() -> None:
     respx.get(f"{WIKI}/rest/api/content/1/child/attachment").mock(
-        return_value=httpx.Response(200, json=_attachments("/download/attachments/1/a.png", "/../admin/next"))
+        return_value=httpx.Response(200, json=_attachments("/download/attachments/1/a.png", "/../outside/next"))
     )
-    outside = respx.route(host="h.example.com", path__startswith="/admin/").mock(
+    outside = respx.route(host="h.example.com", path__startswith="/outside/").mock(
         return_value=httpx.Response(200, json={"results": [], "_links": {}})
     )
 
@@ -106,11 +106,11 @@ def test_a_confluence_search_next_link_outside_the_base_path_is_not_requested() 
                 "results": [{"content": {"id": "1", "type": "page", "title": "T"}}],
                 "size": 1,
                 "totalSize": 2,
-                "_links": {"next": "/rest/../../admin/search?start=1"},
+                "_links": {"next": "/rest/../../outside/search?start=1"},
             },
         )
     )
-    outside = respx.route(host="h.example.com", path__startswith="/admin/").mock(
+    outside = respx.route(host="h.example.com", path__startswith="/outside/").mock(
         return_value=httpx.Response(200, json={"results": [], "_links": {}})
     )
 
@@ -140,9 +140,9 @@ def test_a_confluence_next_page_link_under_the_base_path_is_followed() -> None:
 @pytest.mark.parametrize(
     "content_url",
     [
-        "https://h.example.com/admin/secure/attachment/10/a.png",
-        "https://h.example.com/jira/../admin/secure/attachment/10/a.png",
-        "https://h.example.com/jira/secure/%2e%2e/%2e%2e/admin/a.png",
+        "https://h.example.com/outside/secure/attachment/10/a.png",
+        "https://h.example.com/jira/../outside/secure/attachment/10/a.png",
+        "https://h.example.com/jira/secure/%2e%2e/%2e%2e/outside/a.png",
     ],
 )
 @respx.mock
@@ -157,8 +157,8 @@ def test_a_jira_attachment_content_url_outside_the_base_path_is_not_requested(co
             },
         )
     )
-    outside = respx.route(host="h.example.com", path__startswith="/admin/").mock(
-        return_value=httpx.Response(200, content=b"admin page")
+    outside = respx.route(host="h.example.com", path__startswith="/outside/").mock(
+        return_value=httpx.Response(200, content=b"outside page")
     )
 
     with pytest.raises(ValidationError) as refused:
