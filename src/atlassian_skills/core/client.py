@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import re
 import ssl
@@ -24,7 +25,12 @@ from atlassian_skills.core.errors import (
 )
 from atlassian_skills.core.pagination import collect_all, paginate_links, paginate_offset
 
-_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+# A 5xx can arrive after the server already applied a write (a gateway timing out
+# in front of a slow but successful POST), so only methods whose repetition is
+# harmless are resent on 5xx. A 429 is refused before processing, so any method
+# may be resent on it.
+_RETRY_ON_SERVER_ERROR_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Confluence Server/DC serves attachment downloads (and some long-lived URLs)
 # through 3xx redirects. Follow them only for safe methods, only on the
@@ -191,8 +197,14 @@ class BaseClient:
         files: Any = None,
         headers: dict[str, str] | None = None,
         max_response_bytes: int | None = None,
-        retryable: bool = True,
+        retryable: bool | None = None,
     ) -> httpx.Response:
+        """Send one request with bounded retries.
+
+        ``retryable=None`` (the default) retries GET/HEAD/OPTIONS on 429 and 5xx and
+        every other method on 429 only. ``True`` retries any method on both;
+        ``False`` never retries.
+        """
         if max_response_bytes is not None and max_response_bytes < 1:
             raise ValueError("max_response_bytes must be at least 1")
         try:
@@ -213,6 +225,12 @@ class BaseClient:
         else:
             url = f"{self.base_url}/{path.lstrip('/')}"
         merged_headers = {**self.credential.to_header(), **(headers or {})}
+        if retryable is None:
+            retry_statuses = _RETRY_STATUSES if method.upper() in _RETRY_ON_SERVER_ERROR_METHODS else frozenset({429})
+        elif retryable:
+            retry_statuses = _RETRY_STATUSES
+        else:
+            retry_statuses = frozenset()
 
         attempt = 0
         delay = 1.0
@@ -236,7 +254,7 @@ class BaseClient:
                     files=files,
                     headers=merged_headers,
                 ) as streamed:
-                    if retryable and streamed.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                    if streamed.status_code in retry_statuses and attempt < self.max_retries:
                         response = httpx.Response(
                             streamed.status_code,
                             headers=_decoded_headers(streamed.headers),
@@ -277,7 +295,7 @@ class BaseClient:
                 if self.verbose >= 3:
                     _vlog(f"  body {_body_summary(response)}")
 
-            if retryable and response.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+            if response.status_code in retry_statuses and attempt < self.max_retries:
                 elapsed = time.monotonic() - total_start
                 if elapsed >= max_total_retry_seconds:
                     # Retry budget exhausted — fall through to error handling below
@@ -520,10 +538,13 @@ def _retry_wait(response: httpx.Response, default_delay: float) -> float:
     retry_after = response.headers.get("Retry-After")
     if retry_after:
         try:
-            # Cap retry-after to prevent DoS via malicious header
-            return min(float(retry_after), 30.0)
+            seconds = float(retry_after)
         except ValueError:
-            pass
+            seconds = None
+        # A negative or non-finite value would make time.sleep raise; fall back to backoff.
+        if seconds is not None and math.isfinite(seconds) and seconds >= 0:
+            # Cap retry-after to prevent DoS via malicious header
+            return min(seconds, 30.0)
     return default_delay
 
 

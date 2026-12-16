@@ -548,6 +548,57 @@ def test_retry_after_header_respected(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sleeps[0] == 2.0
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@respx.mock
+def test_non_idempotent_method_not_retried_on_server_error(method: str, status: int) -> None:
+    """A 5xx on a write may arrive after the server applied it; resending duplicates the write."""
+    route = respx.route(method=method, url=f"{BASE_URL}/rest/api/2/issue/PROJ-1/comment").mock(
+        return_value=httpx.Response(status)
+    )
+    client = make_client(max_retries=3)
+    with pytest.raises(NetworkError):
+        client.request(method, "/rest/api/2/issue/PROJ-1/comment", json={"body": "x"})
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+@respx.mock
+def test_non_idempotent_method_retried_on_429(method: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """429 means the request was refused before processing, so a write may be resent."""
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: None)
+    route = respx.route(method=method, url=f"{BASE_URL}/rest/api/2/issue/PROJ-1/comment").mock(
+        side_effect=[httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(201, json={})]
+    )
+    client = make_client(max_retries=3)
+    assert client.request(method, "/rest/api/2/issue/PROJ-1/comment", json={"body": "x"}).status_code == 201
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_explicit_retryable_true_keeps_retrying_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: None)
+    route = respx.post(f"{BASE_URL}/rest/api/2/search").mock(
+        side_effect=[httpx.Response(502), httpx.Response(200, json={})]
+    )
+    client = make_client(max_retries=3)
+    assert client.request("POST", "/rest/api/2/search", json={}, retryable=True).status_code == 200
+    assert route.call_count == 2
+
+
+@pytest.mark.parametrize("value", ["-5", "nan", "inf", "-inf"])
+@respx.mock
+def test_retry_after_invalid_number_uses_default_delay(value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: sleeps.append(s))
+    respx.get(f"{BASE_URL}/rest/api/2/search").mock(
+        side_effect=[httpx.Response(429, headers={"Retry-After": value}), httpx.Response(200, json={})]
+    )
+    client = make_client(max_retries=3)
+    assert client.get("/rest/api/2/search").status_code == 200
+    assert sleeps == [1.0]
+
+
 @respx.mock
 def test_retry_after_capped_at_30(monkeypatch: pytest.MonkeyPatch) -> None:
     """Retry-After: 999 should be capped to 30s."""
