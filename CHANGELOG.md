@@ -22,6 +22,8 @@ use the same commands — on Windows they run identically in PowerShell, cmd, or
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 Requires cfxmark 0.7.0. Upgrading is recommended: this release hardens how atls
 handles identifiers, local files, configuration and server-supplied content.
 

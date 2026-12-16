@@ -6,9 +6,11 @@ A Python CLI + Claude Code Skill that lets LLM agents drive our internal Atlassi
 
 - **Binary**: `atls`
 - **Package**: `atlassian-skills`
-- **Current version**: 0.4.4 (`jira issue create --parent` makes a Sub-task, and an issue type the server refuses by name is retried once by its create-meta id — never when the name matches more than one type)
+- **Current version**: 0.5.0 (security hardening of identifiers, local files, configuration and server content; requires cfxmark 0.7.0)
 
 ## Build & Run
+
+> `uv run pytest` does not work in this tree yet: `pyproject.toml` requires cfxmark 0.7.0 while `uv.lock` still pins 0.6.1 until 0.7.0 is on PyPI. Install the sibling checkout with `uv pip install --no-deps -e ../cfxmark` and run `uv run --no-sync pytest`.
 
 > **Release evidence comes from a built wheel in a throwaway venv, never from this
 > working tree.** `uv run pytest` here measures the tree, which is not the artifact
@@ -112,7 +114,7 @@ docs/                       # design docs and analyses
 | `httpx` | REST client (sync) |
 | `typer` + `rich` | CLI framework |
 | `pydantic` | Response models |
-| `cfxmark>=0.6.1,<0.6.2` | Confluence XHTML ↔ md artifacts, Jira wiki ↔ md |
+| `cfxmark>=0.7.0,<0.7.1` | Confluence XHTML ↔ md artifacts, Jira wiki ↔ md |
 | `platformdirs` | Config paths |
 
 ## Authentication (§7.1)

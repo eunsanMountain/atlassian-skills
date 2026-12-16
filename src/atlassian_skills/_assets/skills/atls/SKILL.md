@@ -14,7 +14,7 @@ description: |
 
 # atls — Atlassian CLI dispatcher
 
-<!-- installed-by: atls 0.4.4 -->
+<!-- installed-by: atls 0.5.0 -->
 
 Use `--help` for uncommon operations and `atls version --check` when a command is missing.
 

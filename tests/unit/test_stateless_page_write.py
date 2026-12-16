@@ -581,7 +581,7 @@ def test_full_replacement_missing_manifest_capability_is_a_typed_pre_put_refusal
 
     assert refused.value.context == {
         "reason": "converter_fix_required",
-        "required_converter": "cfxmark>=0.6.1,<0.6.2",
+        "required_converter": "cfxmark>=0.7.0,<0.7.1",
     }
     assert client.update_calls == []
 

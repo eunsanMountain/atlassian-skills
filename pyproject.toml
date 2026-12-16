@@ -1,6 +1,6 @@
 [project]
 name = "atlassian-skills"
-version = "0.4.4"
+version = "0.5.0"
 description = "Token-efficient CLI + Claude Code Skill for Atlassian Server/DC (Jira, Confluence, Bitbucket, Bamboo)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -39,16 +39,14 @@ dependencies = [
     "tomli-w",
     # Pinned to the exact measured build, not the compatible range, because the
     # preservation registry binds capabilities to a converter string:
-    # `ragged-table-island-v1` names `("cfxmark 0.6.1", "editable")` and the identity
-    # carry names `cfxmark 0.6.1`. That binding is deliberate -- a capability must not
+    # `ragged-table-island-v1` names `("cfxmark 0.7.0", "editable")` and the identity
+    # carry names `cfxmark 0.7.0`. That binding is deliberate -- a capability must not
     # be inherited by a build it was never measured against -- but it fails *silently*:
-    # on 0.6.2 both simply stop matching, `canonical_write_permitted` drops, and nothing
-    # is raised. The release lock must pin 0.6.1 so CI can never see it; until
-    # cfxmark 0.6.1 is published, this tree deliberately retains the 0.6.0
-    # registry lock instead of recording a non-portable local-wheel path.
+    # on 0.7.1 both simply stop matching, `canonical_write_permitted` drops, and nothing
+    # is raised. The release lock must pin 0.7.0 so CI can never see it.
     # Widening this range therefore means re-measuring the capabilities and moving
     # their build strings in the same change.
-    "cfxmark>=0.6.1,<0.6.2",
+    "cfxmark>=0.7.0,<0.7.1",
     "platformdirs",
     "keyring>=24",
     "truststore>=0.10",

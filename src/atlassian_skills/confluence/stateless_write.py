@@ -632,7 +632,7 @@ def _build_full_replacement_update(
             "Installed cfxmark cannot build an explicit full-replacement manifest",
             context={
                 "reason": "converter_fix_required",
-                "required_converter": "cfxmark>=0.6.1,<0.6.2",
+                "required_converter": "cfxmark>=0.7.0,<0.7.1",
             },
             hint="Install the declared cfxmark dependency before retrying the full-replacement dry-run.",
         )

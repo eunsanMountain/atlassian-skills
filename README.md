@@ -583,10 +583,12 @@ atlassian-skills is a CLI re-implementation of mcp-atlassian's Jira and Confluen
 | httpx | REST client (sync) |
 | typer + rich | CLI framework |
 | pydantic | Response models |
-| cfxmark >=0.6.1,<0.6.2 | Source-bound ownership proofs, managed Markdown projection, migration diagnostics, and Jira wiki conversion |
+| cfxmark >=0.7.0,<0.7.1 | Source-bound ownership proofs, managed Markdown projection, migration diagnostics, and Jira wiki conversion |
 | platformdirs | Config path resolution |
 
 ## Development
+
+> `uv run pytest` does not work in this tree yet: `pyproject.toml` requires cfxmark 0.7.0 while `uv.lock` still pins 0.6.1 until 0.7.0 is on PyPI. Install the sibling checkout with `uv pip install --no-deps -e ../cfxmark` and run `uv run --no-sync pytest`.
 
 ```bash
 # Setup
@@ -613,7 +615,7 @@ uv build
 bash scripts/wheel_smoke.sh 0.4.2
 ```
 
-This release requires **cfxmark 0.6.1** exactly — `cfxmark>=0.6.1,<0.6.2`. The pin is deliberate: two preservation
+This release requires **cfxmark 0.7.0** exactly — `cfxmark>=0.7.0,<0.7.1`. The pin is deliberate: two preservation
 capabilities are bound to that converter build so neither is inherited by a build it was
 never measured against, and on a newer patch they stop matching silently.
 
@@ -624,7 +626,8 @@ never measured against, and on a newer patch they stop matching silently.
 - **0.2.7** — `atls setup` interactive wizard + `atls doctor`; `setup all/codex/claude/paths/status` deprecated
 - **0.4.0** — portable Markdown-first Confluence workflow, source-bound informed consent, exact EOF-append preservation, state-free asset/body recovery, readable view/inspect, and smart asset synchronization
 - **0.4.1** — an explicit, two-step approval for a deliberate whole-page rewrite; `attachment upload-batch --if-exists` actually implemented
-- **0.4.4 (current)** — `jira issue create --parent` for Sub-task issue types; an issue type the server refuses by name is retried once by its id from the project's create-meta
+- **0.5.0 (current)** — security hardening: identifiers encoded as single path segments, no resend of writes after server errors, no silent overwrite of local files, managed publishing uploads only pulled or consented images, terminal-safe output; requires cfxmark 0.7.0
+- **0.4.4** — `jira issue create --parent` for Sub-task issue types; an issue type the server refuses by name is retried once by its id from the project's create-meta
 - **0.4.3** — publishing a document with a picture a second time no longer fails on its first image; a stored filename gets a new attachment version instead of a refused create
 - **0.4.2** — a full-replacement refusal prints the approval command it tells you to run, and only the command shape the CLI actually produces
 - **0.4.0+** — typed table-style editing, Async client, caching, non-interactive `atls setup`, fish shell support, multi-profile wizard
