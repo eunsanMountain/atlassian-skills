@@ -72,6 +72,24 @@ def assert_conversion_input_size(text: str, *, kind: Literal["storage", "markdow
     )
 
 
+def markdown_parse_refusal(error: cfxmark.ParseError) -> ValidationError:
+    """The refusal for Markdown the converter cannot parse.
+
+    Static text only: the converter's message can quote the document, and the
+    managed workflows keep page content out of every error envelope.
+    """
+
+    return ValidationError(
+        "The Markdown could not be parsed for conversion",
+        hint=(
+            "A paragraph, heading or table cell with very many unescaped ], * or _ is refused because it "
+            "cannot be converted in reasonable time: split it into shorter ones or escape those characters "
+            "with a backslash. Otherwise check the Markdown syntax near tables, images and code spans."
+        ),
+        context={"reason": "markdown_parse_failed", "conversion_code": "parse_error"},
+    )
+
+
 @dataclass(frozen=True)
 class JiraMarkdownResult:
     """Converted Jira Markdown plus diagnostics kept outside the document body.

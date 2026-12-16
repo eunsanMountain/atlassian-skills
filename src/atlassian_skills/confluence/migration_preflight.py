@@ -43,7 +43,7 @@ from atlassian_skills.confluence.proof_mootness import Mootness, assess_proof_mo
 from atlassian_skills.confluence.sidecar import read_authority
 from atlassian_skills.core.errors import StaleError, ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
-from atlassian_skills.core.format.markdown import assert_conversion_input_size
+from atlassian_skills.core.format.markdown import assert_conversion_input_size, markdown_parse_refusal
 from atlassian_skills.core.managed_file import read_managed_utf8, resolve_managed_asset_path
 from atlassian_skills.core.managed_manifest import (
     ManagedAssetRecord,
@@ -396,7 +396,10 @@ def _asset_plan(
     site: str,
 ) -> tuple[tuple[ManagedAssetPlanItem, ...], str, bool]:
     try:
+        # The first parse of the edited Markdown: a refusal here is about the Markdown alone.
         references = extract_managed_asset_references(markdown)
+    except cfxmark.ParseError as error:
+        raise markdown_parse_refusal(error) from error
     except ValueError as error:
         raise ValidationError(
             "Managed asset reference is not representable",

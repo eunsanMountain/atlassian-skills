@@ -181,14 +181,21 @@ def _surface_untrusted_opaque(_tmp: Path, _mp: pytest.MonkeyPatch) -> tuple[Atla
 
 
 def _surface_source_conversion_invalid(_tmp: Path, mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
-    mp.setattr(cfxmark, "to_cfx_artifact", _raiser(cfxmark.ParseError(f"{BODY} <p>{ATTACHMENT}</p> {DIAG}")))
+    mp.setattr(cfxmark, "to_cfx_artifact", _raiser(cfxmark.ConversionError(f"{BODY} <p>{ATTACHMENT}</p> {DIAG}")))
     with pytest.raises(AtlasError) as info:
         build_source_conversion("# clean heading\n\nBody paragraph.\n")
     return (
         info.value,
         [BODY, ATTACHMENT, DIAG],
-        ["source_conversion_candidate_invalid", "conversion_code", "parse_error"],
+        ["source_conversion_candidate_invalid", "conversion_code", "conversion_error"],
     )
+
+
+def _surface_markdown_parse_failed(_tmp: Path, mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
+    mp.setattr(cfxmark, "to_cfx_artifact", _raiser(cfxmark.ParseError(f"{BODY} <p>{ATTACHMENT}</p> {DIAG}")))
+    with pytest.raises(AtlasError) as info:
+        build_source_conversion("# clean heading\n\nBody paragraph.\n")
+    return info.value, [BODY, ATTACHMENT, DIAG], ["markdown_parse_failed", "conversion_code", "parse_error"]
 
 
 def _surface_storage_candidate_invalid(_tmp: Path, _mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
@@ -553,6 +560,7 @@ def _surface_local_asset_dir_required(tmp: Path, _mp: pytest.MonkeyPatch) -> tup
 _SURFACES = {
     "row1_stateless_image": _surface_image,
     "row2a_source_conversion_invalid": _surface_source_conversion_invalid,
+    "row2c_markdown_parse_failed": _surface_markdown_parse_failed,
     "row2b_storage_candidate_invalid": _surface_storage_candidate_invalid,
     "row3_stateless_ownership": _surface_stateless_ownership,
     "row3b_full_replacement_consent": _surface_full_replacement_consent,

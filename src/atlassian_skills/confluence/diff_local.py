@@ -66,7 +66,7 @@ def diff_local(
         local_losses = local_result.losses
         if not local_push_safe and not local_losses:
             local_losses = ("conversion is not push-safe",)
-    except (ValidationError, cfxmark.ConversionError) as error:
+    except (ValidationError, cfxmark.ConversionError, cfxmark.ParseError) as error:
         local_canonical = local_md
         local_push_safe = False
         local_losses = (str(error),)

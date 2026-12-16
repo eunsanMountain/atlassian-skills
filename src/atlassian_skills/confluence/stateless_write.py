@@ -45,7 +45,7 @@ from atlassian_skills.core.errors import (
     ValidationError,
     consent_retry_action,
 )
-from atlassian_skills.core.format.markdown import assert_conversion_input_size
+from atlassian_skills.core.format.markdown import assert_conversion_input_size, markdown_parse_refusal
 from atlassian_skills.core.site_identity import site_fingerprint
 
 _EMPTY_MIGRATION_REPORT: dict[str, Any] = {
@@ -324,6 +324,8 @@ def build_source_conversion(markdown: str, *, uploadable: frozenset[str] = froze
     try:
         artifact = cfxmark.to_cfx_artifact(markdown)
         cfxmark.validate_cfx_artifact(artifact)
+    except cfxmark.ParseError as error:
+        raise markdown_parse_refusal(error) from error
     except (cfxmark.CfxmarkError, TypeError, ValueError) as error:
         raise ValidationError(
             "Markdown did not produce a valid Confluence storage candidate",
@@ -477,13 +479,17 @@ def _build_markdown_update(
     try:
         base = cfxmark.to_md_artifact(remote_storage, options=options)
         migration_base = replace(base, protected_regions=(), remote_subtrees=())
-        candidate = cfxmark.to_cfx_artifact(
-            markdown,
-            presentation=migration_base.presentation,
-            base_artifact=migration_base,
-            splice_source=remote_storage,
-            options=options,
-        )
+        try:
+            candidate = cfxmark.to_cfx_artifact(
+                markdown,
+                presentation=migration_base.presentation,
+                base_artifact=migration_base,
+                splice_source=remote_storage,
+                options=options,
+            )
+        except cfxmark.ParseError as error:
+            # The remote page parsed above, so this is the Markdown, not the ownership proof.
+            raise markdown_parse_refusal(error) from error
         cfxmark.validate_managed_cfx_artifact(
             candidate,
             source_storage=remote_storage,
