@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 import typer
 from cfxmark.presentation import extract_presentation
 
+from atlassian_skills.confluence.client import _IF_EXISTS_MODES as IF_EXISTS_MODES
 from atlassian_skills.confluence.client import ConfluenceClient, content_id_segment
 from atlassian_skills.confluence.diagnostics import headline_for
 from atlassian_skills.confluence.migration_preflight import describe_migration_code
@@ -18,6 +19,7 @@ from atlassian_skills.confluence.page_copy import copy_page as copy_confluence_p
 from atlassian_skills.confluence.read_projection import assess_read_projection
 from atlassian_skills.core.attachment_io import default_attachment_directory
 from atlassian_skills.core.auth import resolve_credential
+from atlassian_skills.core.client import path_segment
 from atlassian_skills.core.config import get_profile, load_config
 from atlassian_skills.core.dryrun import display_command, format_dry_run
 from atlassian_skills.core.errors import (
@@ -1483,6 +1485,7 @@ def page_move(
     page_id: str = typer.Argument(..., help="Page ID to move"),
     target: str = typer.Option(..., "--target", help="Target page ID"),
     position: str = typer.Option("append", "--position", "-p", help="Position: append, above, below"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview without executing"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Move a page relative to a target page."""
@@ -1490,6 +1493,13 @@ def page_move(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            path = (
+                f"/rest/api/content/{content_id_segment(page_id)}/move/{path_segment(position)}"
+                f"/target/{content_id_segment(target)}"
+            )
+            typer.echo(format_dry_run("POST", client.url_for(path), fmt=fmt.value))
+            return
         result = client.move_page(page_id, position, target)
         if fmt == OutputFormat.COMPACT:
             typer.echo(format_output(WriteResult(action="moved", key=page_id), fmt))
@@ -1617,6 +1627,7 @@ def label_add(
     ctx: typer.Context,
     page_id: str = typer.Argument(..., help="Page ID"),
     labels: list[str] = typer.Argument(..., help="Labels to add"),  # noqa: B008
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview without executing"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Add labels to a page."""
@@ -1624,6 +1635,16 @@ def label_add(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "POST",
+                    client.url_for(f"/rest/api/content/{content_id_segment(page_id)}/label"),
+                    body=[{"name": name, "prefix": "global"} for name in labels],
+                    fmt=fmt.value,
+                )
+            )
+            return
         result = client.add_label(page_id, labels)
         if fmt == OutputFormat.COMPACT:
             typer.echo(format_output(WriteResult(action="labeled", key=page_id, summary=",".join(labels)), fmt))
@@ -1644,6 +1665,7 @@ def attachment_upload(
     page_id: str = typer.Argument(..., help="Page ID"),
     file: str = typer.Argument(..., help="File path to upload"),
     comment: str | None = typer.Option(None, "--comment", "-c", help="Attachment comment"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview without executing"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Upload a single attachment to a page."""
@@ -1655,6 +1677,17 @@ def attachment_upload(
             typer.echo(f"Error: file not found: {file}", err=True)
             raise typer.Exit(1)
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "POST",
+                    client.url_for(f"/rest/api/content/{content_id_segment(page_id)}/child/attachment"),
+                    headers={"X-Atlassian-Token": "nocheck"},
+                    body=f"[multipart: {file}]" + (f" comment: {comment}" if comment else ""),
+                    fmt=fmt.value,
+                )
+            )
+            return
         result = client.upload_attachment(page_id, path, comment=comment)
         if fmt == OutputFormat.COMPACT:
             att_id = None
@@ -1681,6 +1714,7 @@ def attachment_upload_batch(
     page_id: str = typer.Argument(..., help="Page ID"),
     files: list[str] = typer.Argument(..., help="File paths to upload"),  # noqa: B008
     if_exists: str = typer.Option("skip", "--if-exists", help="Behaviour for existing: skip, replace, version"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview without executing"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Upload multiple attachments to a page."""
@@ -1692,6 +1726,31 @@ def attachment_upload_batch(
                 typer.echo(f"Error: file not found: {f}", err=True)
                 raise typer.Exit(1)
         client = _make_client(ctx.obj)
+        if dry_run:
+            if if_exists not in IF_EXISTS_MODES:
+                raise ValidationError(
+                    f"Unknown --if-exists mode: {if_exists}",
+                    hint=f"Use one of: {', '.join(sorted(IF_EXISTS_MODES))}.",
+                    context={"reason": "unknown_if_exists", "allowed": sorted(IF_EXISTS_MODES)},
+                )
+            # No listing request either, so which files the page already holds is not known here.
+            existing = "skipped" if if_exists == "skip" else "sent as a new version of the stored attachment"
+            url = client.url_for(f"/rest/api/content/{content_id_segment(page_id)}/child/attachment")
+            previews = [
+                format_dry_run(
+                    "POST",
+                    url,
+                    headers={"X-Atlassian-Token": "nocheck"},
+                    body=f"[multipart: {f}] (if the page already holds {Path(f).name}: {existing})",
+                    fmt=fmt.value,
+                )
+                for f in files
+            ]
+            if fmt == OutputFormat.JSON:
+                typer.echo(json.dumps([json.loads(preview) for preview in previews], ensure_ascii=False, indent=2))
+            else:
+                typer.echo("\n".join(previews))
+            return
         results = client.upload_attachments_batch(page_id, list(files), if_exists=if_exists)
         typer.echo(format_output(results, fmt))
     except AtlasError as e:
@@ -2332,6 +2391,7 @@ def page_diff_local(
 def attachment_delete(
     ctx: typer.Context,
     att_id: str = typer.Argument(..., help="Attachment content ID"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview without executing"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Delete a single attachment."""
@@ -2339,6 +2399,13 @@ def attachment_delete(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "DELETE", client.url_for(f"/rest/api/content/{content_id_segment(att_id)}"), fmt=fmt.value
+                )
+            )
+            return
         client.delete_attachment(att_id)
         typer.echo(format_output({"deleted": att_id}, fmt))
     except AtlasError as e:

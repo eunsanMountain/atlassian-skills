@@ -30,6 +30,18 @@
     "reason": "Present only in the withdrawn 0.3.0 candidate (2e765e2). Never published, so removing it carries no public compatibility debt. File-first consent replaces it."
   },
   "entries": {
+    "confluence attachment delete": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
     "confluence attachment download": {
       "classification": "changed",
       "params": {
@@ -58,6 +70,42 @@
       },
       "plan_ref": "0.5.0 write safety",
       "reason": "Refuses existing files unless `--overwrite` is given, and downloads into a page-named directory by default."
+    },
+    "confluence attachment upload": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "confluence attachment upload-batch": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "confluence label add": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
     },
     "confluence page copy": {
       "classification": "added",
@@ -170,6 +218,18 @@
       "classification": "added",
       "plan_ref": "A2",
       "reason": "Alias of `validate-local`; it validates a managed Markdown file."
+    },
+    "confluence page move": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
     },
     "confluence page patch-text": {
       "classification": "added",
@@ -371,6 +431,18 @@
       "plan_ref": "0.3.1 corp-network, T4 / GitHub #18",
       "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
     },
+    "jira attachment delete": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
     "jira attachment download": {
       "classification": "changed",
       "params": {
@@ -387,6 +459,30 @@
       },
       "plan_ref": "0.5.0 write safety",
       "reason": "Refuses existing files unless `--overwrite` is given, and downloads into an issue-named directory by default."
+    },
+    "jira comment edit": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira epic link": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
     },
     "jira issue create": {
       "classification": "changed",
@@ -519,6 +615,114 @@
       },
       "plan_ref": "C5",
       "reason": "Transition comments take the same format contract as every other Jira comment."
+    },
+    "jira link delete": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira link remote-create": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira project versions-create": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira sprint add-issues": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira sprint create": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira sprint update": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira watcher add": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira watcher remove": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+    },
+    "jira worklog add": {
+      "classification": "changed",
+      "params": {
+        "dry_run": {
+          "classification": "added",
+          "plan_ref": "0.5.0 write safety",
+          "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        }
+      },
+      "plan_ref": "0.5.0 write safety",
+      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
     },
     "setup uninstall": {
       "classification": "added",

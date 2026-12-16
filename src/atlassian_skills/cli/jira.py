@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import typer
 
@@ -1486,6 +1487,7 @@ def comment_edit(
     body_format: str | None = typer.Option(
         None, "--body-format", help="Body format: md|wiki (default wiki; md converts to Jira wiki)"
     ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Edit an existing comment."""
@@ -1500,6 +1502,18 @@ def comment_edit(
             _assert_write_conversion_safe(body_conversion)
             text = body_conversion.body
         client = _make_client(ctx.obj)
+        if dry_run:
+            _emit_conversion_warnings(ctx, body_conversion.warnings + body_conversion.losses)
+            typer.echo(
+                format_dry_run(
+                    "PUT",
+                    client.url_for(
+                        f"/rest/api/2/issue/{path_segment(key)}/comment/{numeric_path_segment(comment_id, 'Comment id')}"
+                    ),
+                    body={"body": text},
+                )
+            )
+            return
         result = client.edit_comment(key, comment_id, text)
         if fmt == OutputFormat.COMPACT:
             output = WriteResult(action="edited", key=key, summary=comment_id)
@@ -1554,6 +1568,7 @@ def worklog_add(
         None, "--comment-format", help="Comment format: md (convert to Jira wiki) or wiki (raw, default)"
     ),
     started: str | None = typer.Option(None, "--started", help="Started datetime (ISO format)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Add a worklog entry to an issue."""
@@ -1571,6 +1586,17 @@ def worklog_add(
             _assert_write_conversion_safe(body_conversion)
             comment = body_conversion.body
         client = _make_client(ctx.obj)
+        if dry_run:
+            payload: dict[str, Any] = {"timeSpentSeconds": time_spent_seconds}
+            if comment:
+                payload["comment"] = comment
+            if started:
+                payload["started"] = started
+            _emit_conversion_warnings(ctx, body_conversion.warnings + body_conversion.losses)
+            typer.echo(
+                format_dry_run("POST", client.url_for(f"/rest/api/2/issue/{path_segment(key)}/worklog"), body=payload)
+            )
+            return
         result = client.add_worklog(key, time_spent_seconds, comment=comment, started=started)
         if fmt == OutputFormat.COMPACT:
             output = WriteResult(action="worklog added", key=key, summary=str(result.get("id") or ""))
@@ -1635,6 +1661,7 @@ def link_remote_create(
     url: str = typer.Option(..., "--url", help="Remote URL"),
     title: str = typer.Option(..., "--title", help="Link title"),
     relationship: str | None = typer.Option(None, "--relationship", help="Relationship label"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Create a remote issue link."""
@@ -1642,6 +1669,16 @@ def link_remote_create(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            payload: dict[str, Any] = {"object": {"url": url, "title": title}}
+            if relationship:
+                payload["relationship"] = relationship
+            typer.echo(
+                format_dry_run(
+                    "POST", client.url_for(f"/rest/api/2/issue/{path_segment(key)}/remotelink"), body=payload
+                )
+            )
+            return
         result = client.create_remote_issue_link(key, url, title, relationship=relationship)
         if fmt == OutputFormat.COMPACT:
             link_id = (result or {}).get("id")
@@ -1660,6 +1697,7 @@ def link_remote_create(
 def link_delete(
     ctx: typer.Context,
     link_id: str = typer.Argument(..., help="Issue link ID"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Delete an issue link."""
@@ -1667,6 +1705,13 @@ def link_delete(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "DELETE", client.url_for(f"/rest/api/2/issueLink/{numeric_path_segment(link_id, 'Issue link id')}")
+                )
+            )
+            return
         client.remove_issue_link(link_id)
         typer.echo(format_output({"status": "deleted", "link_id": link_id}, fmt))
     except AtlasError as e:
@@ -1684,6 +1729,7 @@ def epic_link(
     key: str = typer.Argument(..., help="Issue key to link"),
     epic_key: str = typer.Option(..., "--epic-key", help="Epic issue key"),
     epic_field_id: str = typer.Option(..., "--epic-field-id", help="Epic link custom field ID"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Link an issue to an epic via custom field."""
@@ -1691,6 +1737,15 @@ def epic_link(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "PUT",
+                    client.url_for(f"/rest/api/2/issue/{path_segment(key)}"),
+                    body={"fields": {epic_field_id: epic_key}},
+                )
+            )
+            return
         result = client.link_to_epic(key, epic_key, epic_field_id)
         typer.echo(format_output(result or {"status": "linked", "key": key, "epic": epic_key}, fmt))
     except AtlasError as e:
@@ -1707,6 +1762,7 @@ def watcher_add(
     ctx: typer.Context,
     key: str = typer.Argument(..., help="Issue key"),
     username: str = typer.Argument(..., help="Username to add"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Add a watcher to an issue."""
@@ -1714,6 +1770,13 @@ def watcher_add(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "POST", client.url_for(f"/rest/api/2/issue/{path_segment(key)}/watchers"), body=json.dumps(username)
+                )
+            )
+            return
         client.add_watcher(key, username)
         typer.echo(format_output({"status": "added", "key": key, "username": username}, fmt))
     except AtlasError as e:
@@ -1725,6 +1788,7 @@ def watcher_remove(
     ctx: typer.Context,
     key: str = typer.Argument(..., help="Issue key"),
     username: str = typer.Argument(..., help="Username to remove"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Remove a watcher from an issue."""
@@ -1732,6 +1796,10 @@ def watcher_remove(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            url = client.url_for(f"/rest/api/2/issue/{path_segment(key)}/watchers")
+            typer.echo(format_dry_run("DELETE", f"{url}?{urlencode({'username': username})}"))
+            return
         client.remove_watcher(key, username)
         typer.echo(format_output({"status": "removed", "key": key, "username": username}, fmt))
     except AtlasError as e:
@@ -1751,6 +1819,7 @@ def sprint_create(
     start: str | None = typer.Option(None, "--start", help="Start date (ISO)"),
     end: str | None = typer.Option(None, "--end", help="End date (ISO)"),
     goal: str | None = typer.Option(None, "--goal", help="Sprint goal"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Create a new sprint."""
@@ -1758,6 +1827,16 @@ def sprint_create(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            payload: dict[str, Any] = {"name": name, "originBoardId": board_id}
+            if start:
+                payload["startDate"] = start
+            if end:
+                payload["endDate"] = end
+            if goal:
+                payload["goal"] = goal
+            typer.echo(format_dry_run("POST", client.url_for("/rest/agile/1.0/sprint"), body=payload))
+            return
         result = client.create_sprint(name, board_id, start_date=start, end_date=end, goal=goal)
         if fmt == OutputFormat.COMPACT:
             sprint_key = str((result or {}).get("id", ""))
@@ -1777,6 +1856,7 @@ def sprint_update(
     start: str | None = typer.Option(None, "--start", help="Start date (ISO)"),
     end: str | None = typer.Option(None, "--end", help="End date (ISO)"),
     goal: str | None = typer.Option(None, "--goal", help="Sprint goal"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Update a sprint."""
@@ -1784,6 +1864,16 @@ def sprint_update(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            changes = {"name": name, "state": state, "startDate": start, "endDate": end, "goal": goal}
+            typer.echo(
+                format_dry_run(
+                    "PUT",
+                    client.url_for(f"/rest/agile/1.0/sprint/{path_segment(sprint_id)}"),
+                    body={field: value for field, value in changes.items() if value is not None},
+                )
+            )
+            return
         result = client.update_sprint(sprint_id, name=name, state=state, start_date=start, end_date=end, goal=goal)
         if fmt == OutputFormat.COMPACT:
             typer.echo(format_output(WriteResult(action="updated", key=str(sprint_id)), fmt))
@@ -1798,6 +1888,7 @@ def sprint_add_issues(
     ctx: typer.Context,
     sprint_id: int = typer.Argument(..., help="Sprint ID"),
     keys: list[str] = typer.Argument(..., help="Issue keys (space-separated)"),  # noqa: B008
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Add issues to a sprint."""
@@ -1805,6 +1896,15 @@ def sprint_add_issues(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "POST",
+                    client.url_for(f"/rest/agile/1.0/sprint/{path_segment(sprint_id)}/issue"),
+                    body={"issues": keys},
+                )
+            )
+            return
         client.add_issues_to_sprint(sprint_id, keys)
         typer.echo(format_output({"status": "added", "sprint_id": sprint_id, "issues": keys}, fmt))
     except AtlasError as e:
@@ -1824,6 +1924,7 @@ def project_versions_create(
     start_date: str | None = typer.Option(None, "--start-date", help="Start date"),
     release_date: str | None = typer.Option(None, "--release-date", help="Release date"),
     description: str | None = typer.Option(None, "--description", help="Version description"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Create a project version."""
@@ -1831,6 +1932,16 @@ def project_versions_create(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            payload: dict[str, Any] = {"project": project, "name": name}
+            if start_date:
+                payload["startDate"] = start_date
+            if release_date:
+                payload["releaseDate"] = release_date
+            if description:
+                payload["description"] = description
+            typer.echo(format_dry_run("POST", client.url_for("/rest/api/2/version"), body=payload))
+            return
         result = client.create_version(
             project, name, start_date=start_date, release_date=release_date, description=description
         )
@@ -1889,6 +2000,7 @@ def attachment_upload(
 def attachment_delete(
     ctx: typer.Context,
     att_id: str = typer.Argument(..., help="Attachment ID"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
     """Delete an attachment."""
@@ -1896,6 +2008,13 @@ def attachment_delete(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if dry_run:
+            typer.echo(
+                format_dry_run(
+                    "DELETE", client.url_for(f"/rest/api/2/attachment/{numeric_path_segment(att_id, 'Attachment id')}")
+                )
+            )
+            return
         client.delete_attachment(att_id)
         typer.echo(format_output({"status": "deleted", "attachment_id": att_id}, fmt))
     except AtlasError as e:
