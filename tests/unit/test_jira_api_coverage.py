@@ -232,5 +232,59 @@ def test_field_options_refuse_an_issue_type_name_the_project_has_twice(client: J
     assert excinfo.value.context == {"reason": "issuetype_name_ambiguous", "issuetype_ids": ["1", "2"]}
 
 
+# ---------------------------------------------------------------------------
+# dev-status: application type spelling, failures reported per type
+# ---------------------------------------------------------------------------
+
+
+@respx.mock
+def test_dev_info_uses_dev_status_application_type_spelling(client: JiraClient) -> None:
+    route = respx.get(f"{BASE_URL}/rest/dev-status/1.0/issue/detail").mock(
+        return_value=httpx.Response(200, json={"errors": [], "detail": []})
+    )
+
+    client.get_dev_info("10001")
+
+    sent = {call.request.url.params["applicationType"] for call in route.calls}
+    assert sent == {"stash", "bitbucket", "GitHub", "GitLab"}
+
+
+@respx.mock
+def test_dev_info_reports_a_failed_application_type_and_keeps_the_rest(client: JiraClient) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["applicationType"] == "GitHub":
+            return httpx.Response(403, json={"errorMessages": ["No permission"]})
+        if request.url.params["applicationType"] == "stash" and request.url.params["dataType"] == "repository":
+            return httpx.Response(200, json={"errors": [], "detail": [{"repositories": [{"name": "core"}]}]})
+        return httpx.Response(200, json={"errors": [], "detail": []})
+
+    respx.get(f"{BASE_URL}/rest/dev-status/1.0/issue/detail").mock(side_effect=answer)
+
+    result = client.get_dev_info("10001")
+
+    assert result["detail"] == [{"repositories": [{"name": "core"}]}]
+    assert {(f["applicationType"], f["dataType"], f["http_status"]) for f in result["failures"]} == {
+        ("GitHub", "repository", 403),
+        ("GitHub", "pullrequest", 403),
+        ("GitHub", "branch", 403),
+    }
+    assert all(f["message"] == "No permission" for f in result["failures"])
+
+
+@respx.mock
+def test_dev_info_compact_names_failed_application_types(cli_env: None) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["applicationType"] == "GitLab" and request.url.params["dataType"] == "branch":
+            return httpx.Response(404, json={"errorMessages": ["not found"]})
+        return httpx.Response(200, json={"errors": [], "detail": []})
+
+    respx.get(f"{BASE_URL}/rest/dev-status/1.0/issue/detail").mock(side_effect=answer)
+
+    result = runner.invoke(app, ["jira", "dev-info", "get", "10001"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == ["(no dev info)", "failed: GitLab/branch (404)"]
+
+
 def _json(route: respx.Route, index: int = 0) -> Any:
     return json.loads(route.calls[index].request.content)

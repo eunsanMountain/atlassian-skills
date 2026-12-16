@@ -353,25 +353,46 @@ class JiraClient(BaseClient):
         resp = self.get(f"/rest/api/2/issue/{path_segment(key_or_id)}", params={"fields": ""})
         return str(resp.json()["id"])
 
+    #: `applicationType` values as the dev-status API spells them: `stash` is Bitbucket
+    #: Server/DC, `bitbucket` Bitbucket Cloud. The values are case-sensitive.
+    _DEV_STATUS_APPLICATION_TYPES = ("stash", "bitbucket", "GitHub", "GitLab")
+
     def get_dev_info(self, key: str) -> dict[str, Any]:
+        """Merge dev-status detail over every application and data type.
+
+        A request that fails is listed under `failures` (application type, data
+        type, HTTP status, message) and the others are still merged.
+        """
         issue_id = self._resolve_issue_id(key)
-        # Aggregate data from multiple app types and data types (mcp-atlassian pattern)
         merged: dict[str, Any] = {"errors": [], "detail": []}
-        for app_type in ("stash", "bitbucket", "github", "gitlab"):
+        failures: list[dict[str, Any]] = []
+        for app_type in self._DEV_STATUS_APPLICATION_TYPES:
             for data_type in ("repository", "pullrequest", "branch"):
                 try:
                     resp = self.get(
                         "/rest/dev-status/1.0/issue/detail",
                         params={"issueId": issue_id, "applicationType": app_type, "dataType": data_type},
                     ).json()
-                    detail = resp.get("detail", [])
-                    if detail:
-                        merged["detail"].extend(detail)
-                    errors = resp.get("errors", [])
-                    if errors:
-                        merged["errors"].extend(errors)
-                except Exception:  # noqa: BLE001
+                except (AtlasError, ValueError) as error:
+                    failures.append(
+                        {
+                            "applicationType": app_type,
+                            "dataType": data_type,
+                            "http_status": getattr(error, "http_status", None),
+                            "message": error.message if isinstance(error, AtlasError) else "invalid JSON response",
+                        }
+                    )
                     continue
+                if not isinstance(resp, dict):
+                    continue
+                detail = resp.get("detail", [])
+                if detail:
+                    merged["detail"].extend(detail)
+                errors = resp.get("errors", [])
+                if errors:
+                    merged["errors"].extend(errors)
+        if failures:
+            merged["failures"] = failures
         return merged
 
     def get_dev_info_many(self, keys: list[str]) -> dict[str, Any]:

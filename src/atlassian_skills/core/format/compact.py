@@ -73,7 +73,16 @@ def _format_dev_info(data: dict[str, Any]) -> str:
             prs = len(repo.get("pullRequests", []))
             branches = len(repo.get("branches", []))
             parts.append(f"{name}: {commits} commits, {prs} PRs, {branches} branches")
-    return "\n".join(parts) if parts else "(no dev info)"
+    lines = parts or ["(no dev info)"]
+    failures = data.get("failures")
+    if isinstance(failures, list) and failures:
+        failed = [
+            f"{f.get('applicationType')}/{f.get('dataType')} ({f.get('http_status') or 'error'})"
+            for f in failures
+            if isinstance(f, dict)
+        ]
+        lines.append(f"failed: {', '.join(failed)}")
+    return "\n".join(lines)
 
 
 def _format_write_result(result: Any) -> str:
