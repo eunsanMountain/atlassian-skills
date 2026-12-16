@@ -13,6 +13,7 @@ from atlassian_skills.core.attachment_io import (
 from atlassian_skills.core.auth import Credential
 from atlassian_skills.core.client import BaseClient, numeric_path_segment, path_segment
 from atlassian_skills.core.errors import AtlasError, ValidationError
+from atlassian_skills.core.pagination import collect_all, paginate_offset
 from atlassian_skills.jira.models import (
     Board,
     Issue,
@@ -349,8 +350,21 @@ class JiraClient(BaseClient):
         return [LinkType.model_validate(lt) for lt in items]
 
     def list_worklogs(self, key: str) -> WorklogList:
-        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/worklog").json()
-        return WorklogList.model_validate(data)
+        """Every worklog of an issue, following `startAt` until the server's `total`.
+
+        `maxResults` is left to the server: an instance that pages answers with its
+        own page size, and one that does not answers everything at once.
+        """
+        path = f"/rest/api/2/issue/{path_segment(key)}/worklog"
+
+        def fetch(start_at: int, _page_size: int) -> dict[str, Any]:
+            data = self.get(path, params={"startAt": start_at}).json()
+            return data if isinstance(data, dict) else {}
+
+        worklogs = collect_all(paginate_offset(fetch, items_key="worklogs"), items_key="worklogs")
+        return WorklogList.model_validate(
+            {"worklogs": worklogs, "total": len(worklogs), "startAt": 0, "maxResults": len(worklogs)}
+        )
 
     def list_watchers(self, key: str) -> WatcherList:
         data = self.get(f"/rest/api/2/issue/{path_segment(key)}/watchers").json()
