@@ -175,6 +175,27 @@ class TestSetupFollowsLinksInsideHome:
         assert managed.read_text(encoding="utf-8") == "# New content"
         assert target.is_symlink()
 
+    def test_a_link_to_a_hard_linked_file_is_named_as_such(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        managed = tmp_path / "dotfiles" / "SKILL.md"
+        managed.parent.mkdir()
+        managed.write_text("# Old content", encoding="utf-8")
+        (tmp_path / "dotfiles" / "other-name.md").hardlink_to(managed)
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / ".claude" / "skills" / "SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.symlink_to(managed)
+
+        msg = _install(source, target)
+
+        assert "skipped" in msg
+        assert "hard link" in msg
+        assert "not an ordinary file" not in msg
+        assert managed.read_text(encoding="utf-8") == "# Old content"
+
     def test_block_injection_updates_the_linked_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import atlassian_skills.cli.setup as setup_mod
 

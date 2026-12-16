@@ -276,11 +276,13 @@ def _write_text_unless_linked(path: Path, text: str) -> Path | None:
 
 def _skipped_link(path: Path) -> str:
     if path.is_symlink():
-        reason = (
-            "a link outside your home directory"
-            if not path.resolve().is_relative_to(Path.home().resolve())
-            else "a link to something that is not an ordinary file"
-        )
+        target = path.resolve()
+        if not target.is_relative_to(Path.home().resolve()):
+            reason = "a link outside your home directory"
+        elif target.is_file() and target.stat().st_nlink > 1:
+            reason = "a link to a file with more than one hard link"
+        else:
+            reason = "a link to something that is not an ordinary file"
     elif path.exists() and not path.is_file():
         reason = "not an ordinary file"
     elif path.exists() and path.stat().st_nlink > 1:
