@@ -88,12 +88,20 @@ def page_id_from_ref(value: str, base_url: str) -> str:
     text = value.strip()
     if "://" not in text:
         return value
-    link = httpx.URL(text)
+    try:
+        link = httpx.URL(text)
+        host = link.host  # decoded lazily; a malformed IDNA label fails here
+    except (httpx.InvalidURL, ValueError) as error:
+        raise ValidationError(
+            "Page link is not a valid URL",
+            hint=_PAGE_REF_HINT,
+            context={"reason": "page_url_invalid"},
+        ) from error
     base = httpx.URL(base_url)
     base_path = base.path.rstrip("/")
     if (
         link.scheme.lower() not in {"http", "https"}
-        or link.host.lower() != base.host.lower()
+        or host.lower() != base.host.lower()
         or (link.port or _DEFAULT_PORTS.get(link.scheme.lower())) != (base.port or _DEFAULT_PORTS.get(base.scheme))
         or not (link.path == base_path or link.path.startswith(f"{base_path}/"))
     ):
@@ -111,7 +119,8 @@ def page_id_from_ref(value: str, base_url: str) -> str:
         page_id = segments[3]
     elif len(segments) == 2 and segments[0] == "x":
         page_id = _tiny_link_page_id(segments[1])
-    if page_id is None:
+    # A link names a page, so its id is digits only (no `att` attachment id, no separators).
+    if page_id is None or not page_id.isascii() or not page_id.isdigit():
         raise ValidationError(
             "Page link does not carry a page id",
             hint=_PAGE_REF_HINT,

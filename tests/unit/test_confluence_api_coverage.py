@@ -319,6 +319,11 @@ def test_page_id_from_ref_honours_a_context_path() -> None:
         ("https://other.example.com/pages/viewpage.action?pageId=123456", "page_url_other_site"),
         ("https://confluence.example.com:8443/pages/viewpage.action?pageId=1", "page_url_other_site"),
         ("https://wiki.example.com/other/x/AgAB", "page_url_other_site"),
+        # An id taken from a link is a page id: digits only, never an attachment id.
+        (f"{BASE_URL}/pages/viewpage.action?pageId=att123", "page_url_without_id"),
+        (f"{BASE_URL}/spaces/SP/pages/att123/Title", "page_url_without_id"),
+        ("https://confluence.example.com:abc/pages/viewpage.action?pageId=1", "page_url_invalid"),
+        ("https://xn--/pages/viewpage.action?pageId=1", "page_url_invalid"),
     ],
 )
 def test_page_id_from_ref_refuses_what_it_cannot_read_without_guessing(ref: str, reason: str) -> None:
