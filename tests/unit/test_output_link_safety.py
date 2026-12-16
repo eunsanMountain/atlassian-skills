@@ -110,7 +110,8 @@ def test_the_sidecar_is_not_staged_under_a_name_anyone_can_predict(tmp_path: Pat
     assert sidecar_path(output).is_file() and not sidecar_path(output).is_symlink()
 
 
-def test_push_xhtml_does_not_write_the_readback_through_a_link(tmp_path: Path) -> None:
+def test_push_xhtml_refuses_a_linked_document_before_publishing(tmp_path: Path) -> None:
+    """The write-back after a publish would be refused, so refuse before the page changes."""
     client = StorageClient()
     path = tmp_path / "page.xhtml"
     pull_xhtml(client, "123", output_path=path)
@@ -118,11 +119,13 @@ def test_push_xhtml_does_not_write_the_readback_through_a_link(tmp_path: Path) -
     victim = _victim(tmp_path, document)
     _link(path, victim)
     client.normalize = True
-    approved = str(push_xhtml(client, "123", path, dry_run=True)["candidate_sha256"])
 
     with pytest.raises(ValidationError):
-        push_xhtml(client, "123", path, accept_candidate=approved)
+        push_xhtml(client, "123", path, dry_run=True)
+    with pytest.raises(ValidationError):
+        push_xhtml(client, "123", path, accept_candidate="sha256:" + "0" * 64)
 
+    assert client.puts == 0
     _assert_untouched(path, victim, document)
 
 

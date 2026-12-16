@@ -336,6 +336,14 @@ def push_xhtml(
     and the push that publishes, and a hash is the only thing that notices.
     """
 
+    if path.is_symlink():
+        # A publish rewrites this file with what the server stored, and that write
+        # refuses a link; refusing only then would leave the page changed and the
+        # local record stale.
+        raise ValidationError(
+            "The storage document is a symbolic link; publish from the file itself.",
+            context={"reason": "unsafe_attachment_destination", "page_id": page_id},
+        )
     document = path.read_text(encoding="utf-8")
     parse_storage(document)
     candidate_sha256 = _sha256(document)
