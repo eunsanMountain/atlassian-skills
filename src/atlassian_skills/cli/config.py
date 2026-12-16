@@ -5,6 +5,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from atlassian_skills.cli.setup import _is_tty
 from atlassian_skills.core.config import AuthConfig, Config, Profile, config_path, load_config, save_config
+from atlassian_skills.core.errors import strip_url_userinfo
 
 config_app = typer.Typer(help="Manage atlassian-skills configuration", no_args_is_help=True)
 
@@ -38,11 +39,14 @@ def config_get(
     """Print a specific configuration value."""
     config = load_config()
     data = config.model_dump()
-    # Like `auth status`: a credential command can carry a secret path or the secret itself.
+    # Like `auth status`: a credential command can carry a secret path or the secret itself,
+    # and a URL can carry `user:password@`.
     for profile in data["profiles"].values():
         for field, value in profile.items():
             if _is_command_field(field) and value is not None:
                 profile[field] = _REDACTED
+            elif field.endswith("_url") and isinstance(value, str):
+                profile[field] = strip_url_userinfo(value)
     parts = key.split(".")
     node: object = data
     for part in parts:

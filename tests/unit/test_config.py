@@ -542,6 +542,17 @@ class TestConfigGetRedaction:
         assert "configured (redacted)" in result.output
         assert "https://jira.example.com" in result.output
 
+    @pytest.mark.parametrize("key", ["profiles.corp.jira_url", "profiles.corp", "profiles"])
+    def test_userinfo_in_a_url_is_not_printed(self, isolated_config: Path, key: str) -> None:
+        profile = Profile(jira_url="https://someone:hunter2@jira.example.com/ctx")
+        save_config(Config(profiles={"corp": profile}), isolated_config)
+
+        result = _invoke("get", key)
+
+        assert result.exit_code == 0, result.output
+        assert "hunter2" not in result.output
+        assert "https://jira.example.com/ctx" in result.output
+
     def test_an_unset_command_and_other_values_print_as_before(self, with_commands: Path) -> None:
         assert _invoke("get", "profiles.corp.confluence_command").output.strip() == "None"
         assert _invoke("get", "profiles.corp.storage").output.strip() == "command"
