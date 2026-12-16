@@ -201,3 +201,126 @@ def test_pypi_version_plain_is_returned() -> None:
 
     respx.get(PYPI_URL).mock(return_value=httpx.Response(200, json={"info": {"version": "9.9.9"}}))
     assert latest_pypi_version() == "9.9.9"
+
+
+# ---------------------------------------------------------------------------
+# Markdown and JSON output
+# ---------------------------------------------------------------------------
+
+
+def test_md_issue_header_is_one_line_and_body_keeps_its_lines() -> None:
+    from atlassian_skills.core.format.markdown import format_md_issue
+
+    rendered = format_md_issue(
+        {
+            "key": "X-1",
+            "summary": f"ok{HOSTILE}\n# X-2: forged",
+            "status": {"name": "Open\nforged"},
+            "description": f"first{HOSTILE}\nsecond",
+        },
+        skip_body_conversion=True,
+    )
+    _assert_no_escapes(rendered)
+    assert rendered.splitlines()[0].startswith("# X-1: ok")
+    assert "# X-2" not in rendered.splitlines()[1:]
+    assert "\nsecond" in rendered
+
+
+def test_md_page_header_and_body_have_no_terminal_controls() -> None:
+    from atlassian_skills.core.format.markdown import format_page_md_document, format_page_md_header
+
+    header = format_page_md_header(f"T{HOSTILE}\n# forged", f"SP{HOSTILE}", 3)
+    rendered = format_page_md_document(header, f"body{HOSTILE}\nline two\n")
+    _assert_no_escapes(rendered)
+    assert rendered.splitlines()[0].startswith("# T")
+    assert "# forged" not in rendered.splitlines()
+    assert "\nline two" in rendered
+
+
+@pytest.fixture
+def _jira_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atlassian_skills.core.config import Config
+
+    monkeypatch.setenv("ATLS_DEFAULT_JIRA_URL", "https://jira.example.com")
+    monkeypatch.setenv("ATLS_DEFAULT_JIRA_TOKEN", "test-token")
+    monkeypatch.setattr("atlassian_skills.cli.jira.load_config", lambda: Config())
+
+
+@pytest.mark.usefixtures("_jira_env")
+@pytest.mark.parametrize(
+    "extra",
+    [[], ["--body-repr", "wiki"], ["--body-repr", "md"], ["--section", "Body"]],
+)
+@respx.mock
+def test_md_issue_output_has_no_terminal_controls(extra: list[str]) -> None:
+    from typer.testing import CliRunner
+
+    from atlassian_skills.cli.main import app
+
+    issue = {
+        "id": "1",
+        "key": "X-1",
+        "fields": {
+            "summary": f"s{HOSTILE}",
+            "status": {"name": "Open"},
+            # Converted bodies cannot carry C0 controls (the converter refuses them), so the
+            # body uses the C1, bidi and line-separator characters that do get through.
+            "description": "h2. Body\n\nbody \x9b31m a\u202eb c\u2028d\nmore",
+        },
+    }
+    respx.get("https://jira.example.com/rest/api/2/issue/X-1").mock(return_value=httpx.Response(200, json=issue))
+    result = CliRunner().invoke(app, ["--format", "md", "jira", "issue", "get", "X-1", *extra])
+    assert result.exit_code == 0, result.output
+    _assert_no_escapes(result.stdout)
+    assert "body" in result.stdout
+
+
+def test_json_output_escapes_c1_bidi_and_line_separators() -> None:
+    import json
+
+    from atlassian_skills.core.format.json_fmt import format_json
+
+    value = "a\x9b31m b\u202ec\u2028d\u2029e\x85f\x7f"
+    issue = Issue.model_validate({"id": "1", "key": "X-1", "fields": {"summary": value, "labels": []}})
+    for data in (issue, [issue], {"summary": value}):
+        rendered = format_json(data)
+        for character in ("\x9b", "\u202e", "\u2028", "\u2029", "\x85", "\x7f"):
+            assert character not in rendered, repr(rendered)
+        decoded = json.loads(rendered)
+        summary = decoded[0]["summary"] if isinstance(decoded, list) else decoded["summary"]
+        assert summary == value
+
+
+def test_raw_output_is_byte_preserving() -> None:
+    """Control: `--format=raw` is the documented exception and keeps every byte."""
+
+    from atlassian_skills.core.format.raw import format_raw
+
+    assert format_raw(HOSTILE) == HOSTILE
+
+
+@pytest.mark.parametrize("body_repr", ["md", "storage"])
+@respx.mock
+def test_md_page_output_has_no_terminal_controls(body_repr: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from atlassian_skills.cli.main import app
+    from atlassian_skills.core.config import Config
+
+    monkeypatch.setenv("ATLS_DEFAULT_CONFLUENCE_URL", "https://wiki.example.com")
+    monkeypatch.setenv("ATLS_DEFAULT_CONFLUENCE_TOKEN", "test-token")
+    monkeypatch.setattr("atlassian_skills.cli.confluence.load_config", lambda: Config())
+    page = {
+        "id": "123",
+        "type": "page",
+        "status": "current",
+        "title": f"T{HOSTILE}",
+        "space": {"key": "SP", "name": "Space"},
+        "version": {"number": 2},
+        "body": {"storage": {"value": "<p>body \x9b31m a‮b c d</p>", "representation": "storage"}},
+    }
+    respx.get("https://wiki.example.com/rest/api/content/123").mock(return_value=httpx.Response(200, json=page))
+    result = CliRunner().invoke(app, ["--format", "md", "confluence", "page", "get", "123", "--body-repr", body_repr])
+    assert result.exit_code == 0, result.output
+    _assert_no_escapes(result.stdout)
+    assert "body" in result.stdout

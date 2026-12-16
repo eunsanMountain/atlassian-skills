@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 import cfxmark
 
-from atlassian_skills.core.errors import ValidationError
+from atlassian_skills.core.errors import ValidationError, sanitize_display_text
 
 # Task 4: Standard language alias map for Jira Server code blocks.
 JIRA_CODE_LANGUAGE_MAP: dict[str, str] = {
@@ -130,13 +130,18 @@ def _opening_markdown_fence(line: str) -> str | None:
 def format_page_md_header(title: str, space_key: str, version: Any) -> str:
     """Build a Markdown metadata header for a Confluence page."""
     ver = version if isinstance(version, int) else (version.number if version else "")
+    title, space_key = sanitize_display_text(title), sanitize_display_text(space_key)
     return f"# {title}\n\n**Space:** {space_key}  **Version:** {ver}\n\n"
 
 
 def format_page_md_document(header: str, markdown: str) -> str:
-    """Add human-readable page metadata without embedding control state."""
+    """Add human-readable page metadata without embedding control state.
 
-    return header + markdown
+    The body is display output, so terminal controls from the page are removed; a file
+    meant for a push comes from `page md pull`, which does not pass through here.
+    """
+
+    return header + sanitize_display_text(markdown, single_line=False)
 
 
 def jira_wiki_to_md(source: str) -> str:
@@ -470,11 +475,14 @@ def format_md_issue(issue: dict[str, Any], *, skip_body_conversion: bool = False
     else:
         description_md = jira_wiki_to_md(description_raw) if description_raw else ""
 
+    key, summary, status, issuetype, priority, assignee = (
+        sanitize_display_text(str(value)) for value in (key, summary, status, issuetype, priority, assignee)
+    )
     lines = [
         f"# {key}: {summary}",
         "",
         f"**Type:** {issuetype}  **Status:** {status}  **Priority:** {priority}  **Assignee:** {assignee}",
     ]
     if description_md:
-        lines += ["", "## Description", "", description_md]
+        lines += ["", "## Description", "", sanitize_display_text(description_md, single_line=False)]
     return "\n".join(lines)

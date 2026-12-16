@@ -13,7 +13,7 @@ from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.client import numeric_path_segment, path_segment
 from atlassian_skills.core.config import get_profile, load_config
 from atlassian_skills.core.dryrun import display_command, format_dry_run
-from atlassian_skills.core.errors import AtlasError, ValidationError, request_context_line
+from atlassian_skills.core.errors import AtlasError, ValidationError, request_context_line, sanitize_display_text
 from atlassian_skills.core.format import OutputFormat, format_output
 from atlassian_skills.core.format.markdown import (
     JiraMarkdownResult,
@@ -568,7 +568,7 @@ def issue_get(
             else:
                 # body_repr=raw/wiki: keep as-is, section extraction not meaningful on wiki markup
                 body_md = description_raw
-            typer.echo(body_md)
+            typer.echo(sanitize_display_text(body_md, single_line=False))
             _emit_conversion_warnings(ctx, conversion_warnings)
         elif fmt == OutputFormat.MD and body_repr:
             # body_repr already set the body representation → skip format_md_issue's wiki→md conversion
@@ -656,7 +656,8 @@ def issue_search(
                     conversion_warnings.extend(f"{issue.key}: {message}" for message in conversion.all_warnings)
                 except _SectionNotFoundError as exc:
                     raise ValidationError(f"Section '{exc.section}' not found in issue '{issue.key}' body") from exc
-                parts.append(f"# {issue.key}: {issue.summary or ''}\n\n{body_md}")
+                title = sanitize_display_text(f"{issue.key}: {issue.summary or ''}")
+                parts.append(f"# {title}\n\n{sanitize_display_text(body_md, single_line=False)}")
             typer.echo("\n\n---\n\n".join(parts))
             _emit_conversion_warnings(ctx, tuple(conversion_warnings))
         elif fmt == OutputFormat.MD:

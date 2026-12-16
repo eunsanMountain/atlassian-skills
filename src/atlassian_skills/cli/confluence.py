@@ -29,6 +29,7 @@ from atlassian_skills.core.errors import (
     ValidationError,
     consent_retry_action,
     request_context_line,
+    sanitize_display_text,
 )
 from atlassian_skills.core.format import OutputFormat, format_output
 from atlassian_skills.core.format.markdown import (
@@ -720,7 +721,7 @@ def page_get(
             payload["conversion_options"] = {"passthrough_prefixes": list(canonical_prefixes)}
             typer.echo(format_output(payload, fmt))
         elif body_repr == "md" and conversion is not None:
-            typer.echo(conversion.markdown or "", nl=False)
+            typer.echo(sanitize_display_text(conversion.markdown or "", single_line=False), nl=False)
         elif fmt == OutputFormat.MD and conversion is not None:
             from atlassian_skills.core.format.markdown import format_page_md_document, format_page_md_header
 
@@ -734,7 +735,7 @@ def page_get(
 
             space_key = page.space.key if page.space else ""
             header = format_page_md_header(page.title, space_key, page.version)
-            typer.echo(header + (page.body_storage or ""))
+            typer.echo(header + sanitize_display_text(page.body_storage or "", single_line=False))
         else:
             typer.echo(format_output(page, fmt))
         if conversion is not None and fmt != OutputFormat.JSON:

@@ -369,6 +369,8 @@ See [the 0.3 migration guide](docs/confluence-markdown-0.3-migration.md) for the
 | md | `--format=md` | Body/description reading |
 | raw | `--format=raw` | Byte-preserving body access |
 
+`compact` and `md` drop terminal control characters that come from the server (and show directional controls as `\uXXXX`), and `json` writes control, directional and line-separator characters as `\uXXXX` escapes; `--format=raw` is the exception and passes the server's bytes through unchanged.
+
 `--format` can be placed globally or locally on subcommands:
 
 ```bash
