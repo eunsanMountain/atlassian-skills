@@ -8,6 +8,7 @@ import ssl
 import sys
 import time
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -97,6 +98,35 @@ def _effective_port(url: httpx.URL) -> int | None:
 
 def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return url.scheme, url.host, _effective_port(url)
+
+
+def contained_server_path(base_url: str, path: str) -> str:
+    """Return ``path`` if requesting it stays under ``base_url``'s path, else refuse.
+
+    For request paths the *server* supplied (a download link, a next-page link, an
+    attachment content URL), which are sent with the caller's credentials. ``request``
+    already holds an absolute URL to the configured origin; this holds both forms to the
+    configured base path, so an instance at ``https://h/wiki`` cannot be steered to
+    ``https://h/admin/x``, whether by an absolute URL or by dot segments that the URL
+    layer or the server would resolve. Paths a caller builds do not go through this.
+    """
+
+    refused = ValidationError(
+        "Server-supplied link leaves the configured base path",
+        context={"reason": "server_path_outside_base"},
+    )
+    parts = urlsplit(path)
+    if parts.netloc and not parts.scheme:
+        raise refused
+    # Decoded once, as the server would; a backslash is a separator to some servers.
+    decoded = unquote(parts.path).replace("\\", "/")
+    if any(segment in {".", ".."} for segment in decoded.split("/")):
+        raise refused
+    if parts.scheme:
+        base_path = urlsplit(base_url).path.rstrip("/")
+        if base_path and decoded != base_path and not decoded.startswith(f"{base_path}/"):
+            raise refused
+    return path
 
 
 def _decoded_headers(headers: httpx.Headers) -> httpx.Headers:
@@ -452,7 +482,9 @@ class BaseClient:
         attachment's name. ``media_type`` is the attachment's declared type, when
         known; an HTML response for a non-HTML attachment is treated as that case.
         """
-        response = self.get(path, max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES)
+        response = self.get(
+            contained_server_path(self.base_url, path), max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES
+        )
         if _is_login_page(response, media_type):
             raise AuthError(
                 "Server returned its login page instead of the attachment",
@@ -498,7 +530,7 @@ class BaseClient:
         base_params = dict(params or {})
 
         def fetch(next_url: str | None) -> dict[str, Any]:
-            url = next_url if next_url else path
+            url = contained_server_path(self.base_url, next_url) if next_url else path
             result: dict[str, Any] = self.get(url, params=base_params if not next_url else None).json()
             return result
 

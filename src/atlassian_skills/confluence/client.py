@@ -22,7 +22,7 @@ from atlassian_skills.core.attachment_io import (
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import BaseClient
+from atlassian_skills.core.client import BaseClient, contained_server_path
 from atlassian_skills.core.errors import AtlasError, ValidationError
 from atlassian_skills.core.pagination import DEFAULT_MAX_PAGINATION_PAGES
 from atlassian_skills.jira.models import User
@@ -245,7 +245,7 @@ class ConfluenceClient(BaseClient):
                     context={"reason": "pagination_cycle"},
                 )
             seen_next_urls.add(next_url)
-            next_page = self.get(next_url).json()
+            next_page = self.get(contained_server_path(self.base_url, next_url)).json()
             page_count += 1
             pages.extend(_extract_pages(next_page.get("results", [])))
             next_url = next_page.get("_links", {}).get("next")
