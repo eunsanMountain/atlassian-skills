@@ -50,6 +50,8 @@ import secrets
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
+
 SCHEMA = "atls-jira-description-operation-v1"
 
 #: Beside the description and beside its binding. Named so a person who finds
@@ -173,9 +175,7 @@ def write_journal(description_path: Path, operation: DescriptionOperation) -> Pa
     """
 
     path = journal_path(description_path)
-    staging = path.with_name(path.name + ".partial")
-    staging.write_text(json.dumps(operation.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    staging.replace(path)
+    atomic_write_bytes(path, (json.dumps(operation.to_dict(), ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return path
 
 

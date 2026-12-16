@@ -42,6 +42,7 @@ from atlassian_skills.confluence.sidecar import (
     sidecar_path,
     write_sidecar,
 )
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ValidationError
 from atlassian_skills.core.managed_file import read_managed_utf8
 from atlassian_skills.core.managed_manifest import (
@@ -200,7 +201,7 @@ def prepare_merge(
         base_path = output_dir / "base.md"
         written.append((base_path, base))
     for path, content in written:
-        path.write_text(content, encoding="utf-8")
+        atomic_write_bytes(path, content.encode("utf-8"))
 
     # §5.4 step 4: with no base, the caller gets `L` and `R` and an explicit
     # statement that there is none. What must not happen is a merge that guesses --
@@ -210,7 +211,7 @@ def prepare_merge(
     result = merge3(base, local, remote) if base is not None else None
     if result is not None and result.clean:
         candidate_path = output_dir / "candidate.md"
-        candidate_path.write_text(result.require_clean(), encoding="utf-8")
+        atomic_write_bytes(candidate_path, result.require_clean().encode("utf-8"))
 
     # Empty with no base, and that is not the same as "no conflicts". A conflict is a
     # statement about where two edits disagree RELATIVE TO a common ancestor; without
@@ -237,19 +238,21 @@ def prepare_merge(
     # command -- possibly after the agent has asked a person something -- and it
     # has to be able to prove the page has not moved since these three files
     # were written. Without that proof it can only re-read the remote and hope.
-    (output_dir / BASIS).write_text(
-        json.dumps(
-            {
-                "schema": BASIS_SCHEMA,
-                "page_id": page_id,
-                "remote_version": version,
-                "remote_storage_sha256": _sha256(remote_storage),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    atomic_write_bytes(
+        output_dir / BASIS,
+        (
+            json.dumps(
+                {
+                    "schema": BASIS_SCHEMA,
+                    "page_id": page_id,
+                    "remote_version": version,
+                    "remote_storage_sha256": _sha256(remote_storage),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        ).encode("utf-8"),
     )
     return MergeWorkspace(
         page_id=page_id,
@@ -362,8 +365,7 @@ def finalize_merge(
     # merged document in `page.md.merge/` would look for `assets/x.png` inside
     # the workspace directory and not find the author's file.
     destination = output_path or managed_path.with_name(f"{managed_path.stem}.merged{managed_path.suffix}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(merged, encoding="utf-8")
+    atomic_write_bytes(destination, merged.encode("utf-8"))
 
     # The base for any *later* merge of this file is the remote as it stands now,
     # not the merged body: that is the same state a pull-then-edit produces, and

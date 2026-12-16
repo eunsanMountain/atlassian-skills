@@ -48,6 +48,7 @@ from uuid import uuid4
 import cfxmark
 
 from atlassian_skills.confluence.base_resolver import BaseResolution, project, resolve_base
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ValidationError
 from atlassian_skills.core.managed_file import read_managed_utf8
 from atlassian_skills.core.managed_manifest import (
@@ -289,7 +290,7 @@ def write_workspace(
     ):
         if content is None:
             continue
-        (output_dir / name).write_text(content, encoding="utf-8")
+        atomic_write_bytes(output_dir / name, content.encode("utf-8"))
         written[name] = str(output_dir / name)
 
     report = {
@@ -317,7 +318,7 @@ def write_workspace(
             }
         ],
     }
-    (output_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_bytes(output_dir / "report.json", json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"))
     return report
 
 

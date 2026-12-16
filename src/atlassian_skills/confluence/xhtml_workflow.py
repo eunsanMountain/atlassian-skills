@@ -41,6 +41,7 @@ from atlassian_skills.confluence.sidecar import (
     sidecar_path,
     write_sidecar,
 )
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import StaleError, ValidationError
 
 #: Declared so a fragment of Confluence storage parses on its own. The server
@@ -140,8 +141,7 @@ def pull_xhtml(client: Any, page_id: str, *, output_path: Path) -> dict[str, Any
     storage = getattr(page, "body_storage", None) or ""
     version = _page_version(page)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(storage, encoding="utf-8")
+    atomic_write_bytes(output_path, storage.encode("utf-8"))
 
     site = getattr(client, "base_url", "") or ""
     sidecar = Sidecar(
@@ -460,7 +460,7 @@ def push_xhtml(
     # author cannot tell their own pending edit from the server's housekeeping.
     # This file is the page, so after a publish it says what the page says.
     if written_storage != document:
-        path.write_text(written_storage, encoding="utf-8")
+        atomic_write_bytes(path, written_storage.encode("utf-8"))
 
     write_sidecar(
         path,

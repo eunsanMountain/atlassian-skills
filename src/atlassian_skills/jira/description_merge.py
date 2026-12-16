@@ -26,6 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
@@ -78,13 +79,13 @@ def prepare_merge(client: Any, key: str, path: Path) -> dict[str, Any]:
         "local": directory / "local.txt",
         "remote": directory / "remote.txt",
     }
-    written["base"].write_bytes(base_text.encode("utf-8"))
-    written["local"].write_bytes(local.encode("utf-8"))
-    written["remote"].write_bytes(remote.encode("utf-8"))
+    atomic_write_bytes(written["base"], base_text.encode("utf-8"))
+    atomic_write_bytes(written["local"], local.encode("utf-8"))
+    atomic_write_bytes(written["remote"], remote.encode("utf-8"))
 
     # The remote as it was when prepare ran, recorded so finalize can tell
     # whether it moved while the merge was being read.
-    (directory / "prepared_from.txt").write_bytes(source_sha256(remote).encode("utf-8"))
+    atomic_write_bytes(directory / "prepared_from.txt", source_sha256(remote).encode("utf-8"))
 
     return {
         "status": "prepared",
@@ -161,7 +162,7 @@ def finalize_merge(client: Any, key: str, path: Path, *, merged: Path) -> dict[s
         )
 
     text = read_exact(merged)
-    path.write_bytes(text.encode("utf-8"))
+    atomic_write_bytes(path, text.encode("utf-8"))
     write_binding(
         path,
         DescriptionBinding(

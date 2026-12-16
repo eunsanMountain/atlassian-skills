@@ -30,6 +30,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
+
 SCHEMA = "atls-jira-description-v1"
 
 #: Sorts beside the file it describes and cannot be mistaken for the document.
@@ -92,7 +94,7 @@ class DescriptionBinding:
 
 def write_binding(description_path: Path, binding: DescriptionBinding) -> Path:
     path = binding_path(description_path)
-    path.write_text(json.dumps(binding.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_bytes(path, (json.dumps(binding.to_dict(), ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return path
 
 

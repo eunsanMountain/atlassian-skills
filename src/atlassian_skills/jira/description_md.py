@@ -31,6 +31,7 @@ from typing import Any
 
 import cfxmark
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import NotFoundError, ValidationError
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
@@ -136,8 +137,7 @@ def pull_md(client: Any, key: str, *, output_path: Path, site: str = "") -> dict
             },
         )
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(markdown.encode("utf-8"))
+    atomic_write_bytes(output_path, markdown.encode("utf-8"))
     write_binding(
         output_path,
         DescriptionBinding(

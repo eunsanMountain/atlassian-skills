@@ -29,6 +29,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
+
 SCHEMA = "atls-sidecar-v1"
 
 #: Chosen so the sidecar sorts next to its file and cannot be mistaken for the
@@ -273,9 +275,7 @@ def write_sidecar(document_path: Path, sidecar: Sidecar) -> Path:
     """
 
     path = sidecar_path(document_path)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(sidecar.to_json())
-    temporary.replace(path)
+    atomic_write_bytes(path, sidecar.to_json())
     return path
 
 

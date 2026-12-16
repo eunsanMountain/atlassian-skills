@@ -27,6 +27,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
@@ -43,12 +44,11 @@ def pull_wiki(client: Any, key: str, *, output_path: Path, site: str = "") -> di
     """Write the description exactly as Jira stores it, plus its binding."""
 
     fields, description = read_issue(client, key)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     # Bytes, not text. A description holding CRLF must come back byte-identical:
     # letting Python translate line endings would make the file differ from what
     # the hash was taken over, and every later stale check a false alarm.
     # (`read_text(newline=...)` would say this too, but it is 3.13-only.)
-    output_path.write_bytes(description.encode("utf-8"))
+    atomic_write_bytes(output_path, description.encode("utf-8"))
 
     binding = DescriptionBinding(
         issue_id=fields["id"],
