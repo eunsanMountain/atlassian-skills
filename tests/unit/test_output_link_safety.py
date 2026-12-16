@@ -120,8 +120,9 @@ def test_push_xhtml_refuses_a_linked_document_before_publishing(tmp_path: Path) 
     _link(path, victim)
     client.normalize = True
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as refused:
         push_xhtml(client, "123", path, dry_run=True)
+    assert refused.value.context["reason"] == "document_is_symlink"
     with pytest.raises(ValidationError):
         push_xhtml(client, "123", path, accept_candidate="sha256:" + "0" * 64)
 

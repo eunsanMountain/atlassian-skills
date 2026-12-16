@@ -375,7 +375,7 @@ def push_xhtml(
         # local record stale.
         raise ValidationError(
             "The storage document is a symbolic link; publish from the file itself.",
-            context={"reason": "unsafe_attachment_destination", "page_id": page_id},
+            context={"reason": "document_is_symlink", "page_id": page_id},
         )
     document = path.read_text(encoding="utf-8")
     parse_storage(document)
