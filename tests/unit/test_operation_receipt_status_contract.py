@@ -257,6 +257,13 @@ def _push(client: RecoveryClient, managed: Path, **kwargs: Any) -> dict[str, Any
     )
 
 
+def _push_creating_assets(client: RecoveryClient, managed: Path, **kwargs: Any) -> dict[str, Any]:
+    """Push with the consent a new local attachment needs, taken from a dry run."""
+
+    fingerprint = _push(client, managed, dry_run=True)["migration_fingerprint"]
+    return _push(client, managed, accept_migration=fingerprint, **kwargs)
+
+
 def _edit_body(managed: Path, *, append: bool = False) -> None:
     current = managed.read_text(encoding="utf-8")
     managed.write_text(current + "\nAdded\n" if append else current.replace("A", "Changed"), encoding="utf-8")
@@ -290,7 +297,7 @@ def test_state_free_recovery_matrix(case: RecoveryCase, tmp_path: Path) -> None:
         )
         client.upload_fault = "process_after_apply"
         with pytest.raises(ProcessDeath):
-            _push(client, managed)
+            _push_creating_assets(client, managed)
         client.duplicate_created = True
         before = client.remote_mutations
         client.upload_fault = None
@@ -665,7 +672,7 @@ def test_two_create_response_loss_adopts_second_receipt_without_duplicate_upload
     client.process_after_apply_upload = 2
 
     with pytest.raises(ProcessDeath):
-        _push(client, managed)
+        _push_creating_assets(client, managed)
     operation_id = parse_managed_operation(managed.read_text(encoding="utf-8")).operation_id
     assert client.upload_calls == 2
     assert client.put_calls == 0
@@ -692,7 +699,7 @@ def test_two_create_recovery_rejects_forged_predecessor_receipt_before_remote_re
     )
     client.process_after_apply_upload = 2
     with pytest.raises(ProcessDeath):
-        _push(client, managed)
+        _push_creating_assets(client, managed)
     client.process_after_apply_upload = None
     marked = managed.read_text(encoding="utf-8")
     assert "result_id=att-new-1" in marked

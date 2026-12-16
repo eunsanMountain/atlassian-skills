@@ -35,11 +35,14 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import os
 import re
+import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import unquote, urlsplit
 
 from atlassian_skills.core.errors import ValidationError
@@ -74,6 +77,9 @@ class LocalAsset:
     sha256: str
     media_type: str
     size: int
+    #: `(st_dev, st_ino)` of the file that was hashed, so the upload can tell it is
+    #: still sending that file and not whatever the path names by then.
+    file_identity: tuple[int, int] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -232,7 +238,16 @@ def resolve_local_assets(markdown: str, *, base_dir: Path) -> tuple[LocalAsset, 
                 context={"reason": "asset_missing", "reference": reference},
             )
 
-        size = candidate.stat().st_size
+        info = candidate.stat()
+        if info.st_nlink > 1:
+            # A second name for a file elsewhere: the base-directory check above says
+            # nothing about where its bytes live.
+            raise ValidationError(
+                f"Image reference is a file with more than one hard link: {reference}",
+                hint="Copy the image into the asset directory instead of linking it.",
+                context={"reason": "asset_hard_linked", "reference": reference},
+            )
+        size = info.st_size
         if size > MAX_BYTES:
             raise ValidationError(
                 f"Image is larger than the {MAX_BYTES // (1024 * 1024)} MiB limit: {reference}",
@@ -259,6 +274,7 @@ def resolve_local_assets(markdown: str, *, base_dir: Path) -> tuple[LocalAsset, 
                     sha256=digest,
                     media_type=existing.media_type,
                     size=existing.size,
+                    file_identity=existing.file_identity,
                 )
             )
             continue
@@ -279,6 +295,7 @@ def resolve_local_assets(markdown: str, *, base_dir: Path) -> tuple[LocalAsset, 
             sha256=digest,
             media_type=media_type,
             size=size,
+            file_identity=(info.st_dev, info.st_ino),
         )
         seen[digest] = asset
         assets.append(asset)
@@ -470,20 +487,65 @@ def upload_assets(
     if not plan.upload:
         return UploadOutcome(uploaded=(), reused=tuple(item.filename for item in plan.reuse))
 
-    existing = dict(stored) if stored is not None else _stored_ids_or_none_known(client, page_id)
-    uploaded: list[str] = []
-    for asset in plan.upload:
-        try:
-            client.upload_attachment(
-                page_id,
-                asset.path,
-                filename=asset.filename,
-                attachment_id=existing.get(asset.filename),
-            )
-        except Exception as error:  # noqa: BLE001 - the caller decides what a partial upload means
-            raise AssetUploadInterrupted(uploaded=tuple(uploaded), failed=asset.filename) from error
-        uploaded.append(asset.filename)
+    with ExitStack() as stack:
+        # Every file is opened and checked before the first byte is sent, so a file that
+        # changed since planning stops the publish with nothing uploaded, and the handle
+        # that was checked is the one that is sent.
+        streams = [stack.enter_context(_open_planned(asset)) for asset in plan.upload]
+        existing = dict(stored) if stored is not None else _stored_ids_or_none_known(client, page_id)
+        uploaded: list[str] = []
+        for asset, stream in zip(plan.upload, streams, strict=True):
+            try:
+                client.upload_attachment(
+                    page_id,
+                    asset.path,
+                    filename=asset.filename,
+                    attachment_id=existing.get(asset.filename),
+                    source_stream=stream,
+                )
+            except Exception as error:  # noqa: BLE001 - the caller decides what a partial upload means
+                raise AssetUploadInterrupted(uploaded=tuple(uploaded), failed=asset.filename) from error
+            uploaded.append(asset.filename)
     return UploadOutcome(uploaded=tuple(uploaded), reused=tuple(item.filename for item in plan.reuse))
+
+
+def _open_planned(asset: LocalAsset) -> BinaryIO:
+    """Open the planned file and prove it is still the file that was planned.
+
+    Same regular file (device and inode), one link, same size and same content hash.
+    The returned handle is positioned at the start.
+    """
+
+    def changed() -> ValidationError:
+        return ValidationError(
+            f"Image changed after the publish was planned: {asset.reference}",
+            hint="Nothing was uploaded. Run the command again.",
+            context={"reason": "asset_changed_after_plan", "reference": asset.reference},
+        )
+
+    try:
+        stream = asset.path.open("rb")
+    except OSError as error:
+        raise changed() from error
+    try:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size != asset.size
+            or (asset.file_identity is not None and (info.st_dev, info.st_ino) != asset.file_identity)
+        ):
+            raise changed()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+        if digest.hexdigest() != asset.sha256:
+            raise changed()
+        stream.seek(0)
+    except BaseException:
+        stream.close()
+        raise
+    return stream
 
 
 class AssetUploadInterrupted(Exception):

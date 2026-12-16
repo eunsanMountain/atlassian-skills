@@ -633,3 +633,78 @@ def test_an_equal_width_inner_opener_with_an_info_string_is_content(tmp_path: Pa
     body = "```\n```md\n![inner](assets/inner.png)\n```\n\n![real](assets/real.png)\n"
 
     assert [a.reference for a in resolve_local_assets(body, base_dir=tmp_path)] == ["assets/real.png"]
+
+
+# --------------------------------------------------------------------------
+# The file uploaded is the file planned
+# --------------------------------------------------------------------------
+
+
+def test_a_hard_linked_file_is_refused(tmp_path: Path) -> None:
+    """A second name for a file elsewhere says nothing about where its bytes live."""
+
+    base = tmp_path / "docs"
+    base.mkdir()
+    outside = _write(tmp_path, "outside.png")
+    (base / "logo.png").hardlink_to(outside)
+
+    with pytest.raises(ValidationError) as refused:
+        resolve_local_assets("![](logo.png)", base_dir=base)
+    assert refused.value.context["reason"] == "asset_hard_linked"
+
+
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, bytes]] = []
+
+    def list_attachments(self, page_id, limit=None):
+        return []
+
+    def upload_attachment(self, page_id, path, *, filename=None, source_stream=None, **kwargs):
+        data = source_stream.read() if source_stream is not None else Path(path).read_bytes()
+        self.sent.append((str(filename), data))
+        return {"title": filename}
+
+
+def test_a_file_changed_after_planning_is_not_uploaded(tmp_path: Path) -> None:
+    from atlassian_skills.confluence.local_assets import upload_assets
+
+    path = _write(tmp_path, "a.png", PNG)
+    plan = plan_uploads(resolve_local_assets("![](a.png)", base_dir=tmp_path), remote_hashes={})
+    path.write_bytes(OTHER_PNG)  # same size, different bytes
+
+    client = _RecordingClient()
+    with pytest.raises(ValidationError) as refused:
+        upload_assets(client, "123", plan)
+    assert refused.value.context["reason"] == "asset_changed_after_plan"
+    assert client.sent == []
+
+
+def test_a_file_swapped_for_another_after_planning_is_not_uploaded(tmp_path: Path) -> None:
+    from atlassian_skills.confluence.local_assets import upload_assets
+
+    path = _write(tmp_path, "a.png", PNG)
+    plan = plan_uploads(resolve_local_assets("![](a.png)", base_dir=tmp_path), remote_hashes={})
+    elsewhere = _write(tmp_path / "other", "secret.png", PNG)
+    path.unlink()
+    path.symlink_to(elsewhere)
+
+    client = _RecordingClient()
+    with pytest.raises(ValidationError) as refused:
+        upload_assets(client, "123", plan)
+    assert refused.value.context["reason"] == "asset_changed_after_plan"
+    assert client.sent == []
+
+
+def test_an_unchanged_file_uploads_the_planned_bytes(tmp_path: Path) -> None:
+    """Control: nothing changed, so the upload goes ahead with the bytes that were hashed."""
+
+    from atlassian_skills.confluence.local_assets import upload_assets
+
+    _write(tmp_path, "a.png", PNG)
+    plan = plan_uploads(resolve_local_assets("![](a.png)", base_dir=tmp_path), remote_hashes={})
+
+    client = _RecordingClient()
+    outcome = upload_assets(client, "123", plan)
+    assert outcome.uploaded == ("a.png",)
+    assert client.sent == [("a.png", PNG)]

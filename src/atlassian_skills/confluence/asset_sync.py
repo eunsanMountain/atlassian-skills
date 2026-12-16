@@ -18,6 +18,7 @@ import cfxmark
 from cfxmark.ast import Image
 from cfxmark.parsers.md import parse_md
 
+from atlassian_skills.confluence import local_assets
 from atlassian_skills.confluence.managed_operation import ManagedAssetOperation, attachment_inventory_sha256
 from atlassian_skills.core.errors import ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
@@ -464,6 +465,21 @@ def _conflict(
     )
 
 
+def _unpulled_reference_refusal(reference: str, local_path: Path, remote_filename: str) -> str | None:
+    """Why a reference the pull did not materialize must not become an upload, if it must not.
+
+    Only images are uploaded, under the same media rule as the state-free path, and nothing
+    under a hidden name or directory: those hold configuration and credentials, not pictures.
+    """
+
+    if any(part.startswith(".") for part in PurePosixPath(reference).parts):
+        return "local_asset_hidden_path"
+    for name in (local_path.name, remote_filename):
+        if mimetypes.guess_type(name)[0] not in local_assets.ALLOWED_MEDIA:
+            return "local_asset_media_type"
+    return None
+
+
 def build_asset_plan(
     *,
     managed_path: Path,
@@ -563,12 +579,31 @@ def build_asset_plan(
                 )
             )
             continue
+        if baseline is None:
+            refusal = _unpulled_reference_refusal(reference, local_path, remote_filename)
+            if refusal is not None:
+                items.append(
+                    _conflict(reference, local_path, remote_filename, baseline=None, remote=None, reason=refusal)
+                )
+                continue
         local_exists = local_path.is_file()
         desired_sha256: str | None = None
         local_file_identity: str | None = None
         if local_exists:
             try:
                 local_file_identity = inspect_file_identity(local_path).key
+                if baseline is None and local_path.lstat().st_size > local_assets.MAX_BYTES:
+                    items.append(
+                        _conflict(
+                            reference,
+                            local_path,
+                            remote_filename,
+                            baseline=None,
+                            remote=None,
+                            reason="local_asset_too_large",
+                        )
+                    )
+                    continue
                 desired_sha256 = file_sha256(local_path)
             except OSError as error:
                 raise ValidationError(

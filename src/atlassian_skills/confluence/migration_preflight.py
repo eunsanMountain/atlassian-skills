@@ -55,6 +55,11 @@ from atlassian_skills.core.site_identity import site_fingerprint
 
 _CANONICAL_EQUIVALENT_CODES: frozenset[str] = frozenset()
 
+#: The reason carried by an asset-plan item that creates an attachment from a local file
+#: the pull did not put there. Creating one publishes a file of this machine's, so it is
+#: asked about through the same consent and fingerprint as a migration loss.
+ASSET_NOT_IN_PULL = "asset_not_in_pull"
+
 
 @dataclass(frozen=True)
 class ManagedAssetPlanItem:
@@ -157,6 +162,7 @@ class ManagedPreflight:
                 "upload": sum(item.action in {"create", "update"} for item in self.asset_plan),
                 "unchanged": sum(item.action == "unchanged" for item in self.asset_plan),
                 "delete": 0,
+                "consent_required": _asset_consent_required(self.asset_plan),
                 "items": [item.to_dict() for item in self.asset_plan],
             },
             "would_update": self.would_update,
@@ -475,12 +481,46 @@ def _asset_plan(
                 pre_upload_ids=(pre_upload_ids if item.action is AssetAction.NEW else None),
                 local_path=item.local_path,
                 local_file_identity=item.local_file_identity,
-                reason=item.reason,
+                reason=ASSET_NOT_IN_PULL if item.action is AssetAction.NEW else item.reason,
             )
         )
     items.sort(key=lambda item: (item.src.encode("utf-8"), item.remote_name.encode("utf-8")))
     digest = _sha256_bytes(_canonical_json([item.proof_dict() for item in items if item.action != "unreferenced"]))
     return tuple(items), digest, any(item.action in {"create", "update"} for item in items)
+
+
+def _asset_consent_required(asset_plan: tuple[ManagedAssetPlanItem, ...]) -> bool:
+    return any(item.action == "create" and item.reason == ASSET_NOT_IN_PULL for item in asset_plan)
+
+
+def _migration_fingerprint(
+    *,
+    site: str,
+    page_id: str,
+    remote_version: int,
+    remote_storage_sha256: str,
+    converter: str,
+    base_markdown: str,
+    edited_markdown: str,
+    candidate_storage_sha256: str,
+    asset_plan_sha256: str,
+    migration_report_sha256: str,
+) -> str:
+    fingerprint_payload = {
+        "schema": "atls-migration-fingerprint-v1",
+        "site": site,
+        "page": page_id,
+        "remote_version": remote_version,
+        "remote_storage_sha256": remote_storage_sha256,
+        "converter": converter,
+        "profile": "markdown-first",
+        "base_markdown_sha256": _sha256_text(base_markdown),
+        "edited_markdown_sha256": _sha256_text(edited_markdown),
+        "candidate_storage_sha256": candidate_storage_sha256,
+        "asset_plan_sha256": asset_plan_sha256,
+        "migration_report_sha256": migration_report_sha256,
+    }
+    return _sha256_bytes(_canonical_json(fingerprint_payload), prefix="mig_sha256")
 
 
 def rebuild_managed_asset_plan(
@@ -1291,9 +1331,10 @@ def build_managed_preflight(
         )
 
     if edited_markdown == base_markdown and asset_dirty:
+        asset_consent = _asset_consent_required(asset_plan)
         return ManagedPreflight(
             proof_mode="full_migration",
-            status="ready_to_publish",
+            status="migration_consent_required" if asset_consent else "ready_to_publish",
             page_id=page_id,
             site=site,
             managed_file_identity=identity_after,
@@ -1307,10 +1348,25 @@ def build_managed_preflight(
             candidate_storage_sha256=remote_storage_sha256,
             migration_report=report_payload,
             migration_report_sha256=report_sha256,
-            migration_fingerprint=None,
+            migration_fingerprint=(
+                _migration_fingerprint(
+                    site=site,
+                    page_id=page_id,
+                    remote_version=remote_version,
+                    remote_storage_sha256=remote_storage_sha256,
+                    converter=expected_converter,
+                    base_markdown=base_markdown,
+                    edited_markdown=edited_markdown,
+                    candidate_storage_sha256=remote_storage_sha256,
+                    asset_plan_sha256=asset_plan_sha256,
+                    migration_report_sha256=report_sha256,
+                )
+                if asset_consent
+                else None
+            ),
             append_sha256=None,
             append_fragment_sha256=None,
-            consent_required=False,
+            consent_required=asset_consent,
             asset_plan_sha256=asset_plan_sha256,
             asset_plan=asset_plan,
             ownership=empty_ownership,
@@ -1545,28 +1601,25 @@ def build_managed_preflight(
     report_sha256 = _report_hash(candidate_report, occurrence_ids=accepted_ids, canonicalized_sites=canonicalized_sites)
     consent_required = _consent_required(
         candidate_report, occurrence_ids=accepted_ids, canonicalized_sites=canonicalized_sites
-    )
+    ) or _asset_consent_required(asset_plan)
     loss_payload = candidate_loss(source_storage, candidate.xhtml)
     candidate_storage_sha256 = (
         candidate.candidate_storage_sha256
         if candidate.candidate_storage_sha256.startswith("sha256:")
         else f"sha256:{candidate.candidate_storage_sha256}"
     )
-    fingerprint_payload = {
-        "schema": "atls-migration-fingerprint-v1",
-        "site": site,
-        "page": page_id,
-        "remote_version": remote_version,
-        "remote_storage_sha256": remote_storage_sha256,
-        "converter": expected_converter,
-        "profile": "markdown-first",
-        "base_markdown_sha256": _sha256_text(base_markdown),
-        "edited_markdown_sha256": _sha256_text(edited_markdown),
-        "candidate_storage_sha256": candidate_storage_sha256,
-        "asset_plan_sha256": asset_plan_sha256,
-        "migration_report_sha256": report_sha256,
-    }
-    migration_fingerprint = _sha256_bytes(_canonical_json(fingerprint_payload), prefix="mig_sha256")
+    migration_fingerprint = _migration_fingerprint(
+        site=site,
+        page_id=page_id,
+        remote_version=remote_version,
+        remote_storage_sha256=remote_storage_sha256,
+        converter=expected_converter,
+        base_markdown=base_markdown,
+        edited_markdown=edited_markdown,
+        candidate_storage_sha256=candidate_storage_sha256,
+        asset_plan_sha256=asset_plan_sha256,
+        migration_report_sha256=report_sha256,
+    )
     return ManagedPreflight(
         proof_mode="regeneration_verified" if proof_waived else "full_migration",
         status="migration_consent_required" if consent_required else "ready_to_publish",
