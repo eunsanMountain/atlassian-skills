@@ -619,7 +619,9 @@ def _finalize_manifest(
     from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
 
     try:
-        _asset_plan, asset_plan_sha256, _asset_dirty = rebuild_managed_asset_plan(path, current_assets)
+        _asset_plan, asset_plan_sha256, _asset_dirty = rebuild_managed_asset_plan(
+            path, current_assets, managed_text=current
+        )
     except ValidationError:
         return _operation_payload(
             operation,
@@ -1405,7 +1407,9 @@ def _recover_managed_body_bound(
     )
 
     try:
-        recovery_plan, recovery_plan_sha256, _recovery_dirty = rebuild_managed_asset_plan(managed_path, assets)
+        recovery_plan, recovery_plan_sha256, _recovery_dirty = rebuild_managed_asset_plan(
+            managed_path, assets, managed_text=current
+        )
     except ValidationError as error:
         if dry_run:
             return _dry_run_operation_payload(

@@ -387,3 +387,103 @@ def test_recovery_reapplies_the_upload_rules_to_a_create_receipt(
     with pytest.raises(ValidationError) as caught:
         rebuild_managed_asset_plan(managed, (receipt,))
     assert caught.value.context["reason"] == reason
+
+
+def _pending_update(
+    server: FakePage, tmp_path: Path, *, pulled_src: str, receipt_src: str, data: bytes
+) -> tuple[Path, Any, str]:
+    """A pulled page whose image record was replaced by an `update` receipt, as staging leaves it."""
+
+    import dataclasses
+    import hashlib
+
+    from atlassian_skills.confluence.managed_operation import (
+        ManagedAssetOperation,
+        serialize_managed_asset_operation,
+    )
+    from atlassian_skills.core.managed_manifest import (
+        canonical_asset_set_sha256,
+        extract_asset_records,
+        parse_managed_manifest,
+        serialize_asset_record,
+        serialize_managed_manifest,
+    )
+
+    managed = _pull_with_image(server, tmp_path)
+    text = managed.read_text(encoding="utf-8")
+    [record] = extract_asset_records(text)
+    if pulled_src != record.src:
+        # The pull may write into another directory, a hidden one included.
+        moved = dataclasses.replace(record, src=pulled_src)
+        (managed.parent / pulled_src).parent.mkdir(parents=True, exist_ok=True)
+        (managed.parent / record.src).rename(managed.parent / pulled_src)
+        text = text.replace(serialize_asset_record(record), serialize_asset_record(moved))
+        text = text.replace(f"]({record.src})", f"]({pulled_src})")
+        manifest = parse_managed_manifest(text)
+        rebound = dataclasses.replace(manifest, assets=canonical_asset_set_sha256((moved,)))
+        text = text.replace(serialize_managed_manifest(manifest), serialize_managed_manifest(rebound))
+        record = moved
+    target = managed.parent / receipt_src
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    receipt = ManagedAssetOperation(
+        operation_id="op_" + "1" * 32,
+        action="update",
+        request_ordinal=0,
+        materialization="local",
+        src=receipt_src,
+        local_sha256="sha256:" + hashlib.sha256(data).hexdigest(),
+        remote_name=record.remote_name,
+        baseline_id=record.remote_id,
+        baseline_version=record.remote_version,
+        baseline_sha256=record.sha256,
+        pre_upload_ids=None,
+    )
+    pending = text.replace(serialize_asset_record(record), serialize_managed_asset_operation(receipt))
+    assert pending != text
+    managed.write_text(pending, encoding="utf-8")
+    return managed, receipt, pending
+
+
+@pytest.mark.parametrize(
+    ("receipt_src", "data", "reason"),
+    [
+        (".env", b"TOKEN=secret\n", "local_asset_hidden_path"),
+        ("notes.txt", b"not an image\n", "local_asset_media_type"),
+    ],
+)
+def test_recovery_reapplies_the_upload_rules_to_an_update_receipt_off_the_pulled_path(
+    server: FakePage, tmp_path: Path, receipt_src: str, data: bytes, reason: str
+) -> None:
+    """An update receipt names the baseline it replaces, not where the pull put that file."""
+
+    from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
+    from atlassian_skills.core.errors import ValidationError
+
+    managed, receipt, pending = _pending_update(
+        server, tmp_path, pulled_src="page.assets/diagram.png", receipt_src=receipt_src, data=data
+    )
+    with pytest.raises(ValidationError) as caught:
+        rebuild_managed_asset_plan(managed, (receipt,))
+    assert caught.value.context["reason"] == reason
+    with pytest.raises(ValidationError) as caught:
+        rebuild_managed_asset_plan(managed, (receipt,), managed_text=pending)
+    assert caught.value.context["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    "pulled_src",
+    ["page.assets/diagram.png", ".atls-detached-0123.assets/diagram.png"],
+)
+def test_recovery_accepts_an_update_receipt_at_the_pulled_path(
+    server: FakePage, tmp_path: Path, pulled_src: str
+) -> None:
+    """Control: the file the pull wrote is updated in place, a hidden pull directory included."""
+
+    from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
+
+    managed, receipt, pending = _pending_update(
+        server, tmp_path, pulled_src=pulled_src, receipt_src=pulled_src, data=PNG + b"\x00"
+    )
+    [item], _digest, dirty = rebuild_managed_asset_plan(managed, (receipt,), managed_text=pending)
+    assert item.action == "update" and dirty

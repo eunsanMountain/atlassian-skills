@@ -51,6 +51,7 @@ from atlassian_skills.core.managed_manifest import (
     canonical_managed_content,
     extract_asset_records,
     parse_managed_document,
+    parse_managed_manifest,
     parse_passthrough,
     serialize_passthrough,
 )
@@ -524,17 +525,57 @@ def _migration_fingerprint(
     return _sha256_bytes(_canonical_json(fingerprint_payload), prefix="mig_sha256")
 
 
+def _receipts_name_pulled_paths(managed_text: str | None, assets: tuple[ManagedAssetOperation, ...]) -> bool:
+    """Whether every receipt that took the place of a pulled asset record names that record's path.
+
+    Staging replaces each image's asset record with its receipt, so the path the pull wrote is
+    known only through the manifest's hash of the pulled record set: putting the receipts back
+    as records must give that hash again.
+    """
+
+    if managed_text is None:
+        return False
+    try:
+        pulled_assets = parse_managed_manifest(managed_text).assets
+        restored = [
+            *extract_asset_records(managed_text),
+            *(
+                ManagedAssetRecord(
+                    materialization=asset.materialization,
+                    src=asset.src,
+                    remote_id=asset.baseline_id,
+                    remote_version=asset.baseline_version,
+                    remote_name=asset.remote_name,
+                    sha256=asset.baseline_sha256,
+                )
+                for asset in assets
+                if asset.baseline_id is not None
+                and asset.baseline_version is not None
+                and asset.baseline_sha256 is not None
+            ),
+        ]
+    except ManagedManifestError:
+        return False
+    return canonical_asset_set_sha256(restored) == pulled_assets
+
+
 def rebuild_managed_asset_plan(
     managed_path: Path,
     assets: tuple[ManagedAssetOperation, ...],
+    *,
+    managed_text: str | None = None,
 ) -> tuple[tuple[ManagedAssetPlanItem, ...], str, bool]:
     items: list[ManagedAssetPlanItem] = []
+    pulled_paths = _receipts_name_pulled_paths(managed_text, assets)
     for asset in assets:
         local_path = resolve_managed_asset_path(managed_path, asset.src)
         local_file_identity: str | None = None
-        if asset.materialization == "local" and asset.action == "create":
-            # A create always names a file the pull did not write; the receipt is local text,
-            # so the rules the plan applied are applied again rather than trusted.
+        if asset.materialization == "local" and (
+            asset.action == "create" or (asset.action == "update" and not pulled_paths)
+        ):
+            # A create always names a file the pull did not write, and an update may name one;
+            # the receipt is local text, so the rules the plan applied are applied again rather
+            # than trusted.
             refusal = unpulled_reference_refusal(asset.src, local_path, asset.remote_name)
             if refusal is None and local_path.is_file() and local_path.lstat().st_size > local_assets.MAX_BYTES:
                 refusal = "local_asset_too_large"
@@ -1269,7 +1310,9 @@ def build_managed_preflight(
                 "Asset receipts do not belong to the pending operation",
                 context={"reason": "asset_operation_id_mismatch"},
             )
-        asset_plan, asset_plan_sha256, asset_dirty = rebuild_managed_asset_plan(managed_path, recovery_assets)
+        asset_plan, asset_plan_sha256, asset_dirty = rebuild_managed_asset_plan(
+            managed_path, recovery_assets, managed_text=managed
+        )
         if asset_plan_sha256 != recovery_operation.assets:
             raise ValidationError(
                 "Pending asset receipts do not match the operation plan",
