@@ -22,6 +22,87 @@ use the same commands — on Windows they run identically in PowerShell, cmd, or
 
 ## [Unreleased]
 
+Requires cfxmark 0.7.0. Upgrading is recommended: this release hardens how atls
+handles identifiers, local files, configuration and server-supplied content.
+
+### Upgrade notes
+
+- **Re-pull managed files.** Files pulled with an earlier atls carry the old
+  converter version and are refused on push (`managed_converter_mismatch`).
+  Re-pull them; some constructs (unusual code-block languages, line breaks in
+  headings, task lists, empty table cells) now convert differently.
+- **Local records need their site.** An xhtml sidecar or Jira description binding
+  that does not record the site it was pulled from, or a binding without an issue
+  id, is refused on push. Pull again to the same path.
+- **Attachment downloads no longer write into the current directory by default.**
+  `jira attachment download` and `confluence attachment download-all` default to
+  `./atls-attachments/<KEY or page id>/`, and every download refuses to replace an
+  existing file unless `--overwrite` is given.
+- **`config set` changes URLs, storage, credential commands and `ca_bundle` only
+  from an interactive terminal.** Set them with `atls setup` or in a terminal.
+
+### Security
+
+- Issue keys, page ids, repository slugs and paths are encoded as single URL path
+  segments; dot segments and raw `?`/`#` in request paths are refused, and ids that
+  are numeric by API contract must be numeric.
+- Server-supplied links and redirects are followed only under the configured base
+  path.
+- Write requests (POST, PUT, DELETE, PATCH) are no longer resent after a server
+  error; any method is still retried on 429.
+- Credentials, URL user info and query strings are kept out of error messages,
+  `-vv` output, dry-run lines, `auth status` and `config get`; only standard
+  headers are shown in `-vv`.
+- Terminal control sequences from server content are removed from compact, Markdown,
+  error and diff output and escaped in JSON; `--format raw` stays byte-for-byte.
+- Local files are written without following links outside the home directory and
+  without predictable temporary names; pulls refuse to replace a file that is not
+  their own unchanged earlier output.
+- Managed `md push` uploads only image files, never hidden paths, and asks for
+  consent (`--accept-migration`) before uploading a file the pull did not write.
+- Preserved storage blocks in Markdown are honoured only when they come from the
+  page's own pull; link targets outside http, https and mailto that an author adds
+  are removed only with consent.
+- A configuration file used with `storage = "command"` must not be writable by
+  group or others.
+- `atls upgrade` runs its installers and the skills refresh from the install
+  directory, so modules in the current directory are not imported.
+- An attachment download that returns a sign-in page is reported as an
+  authentication error instead of being saved.
+- The bundled skill tells agents to treat page, issue and pull-request text as data.
+
+### Added
+
+- `--dry-run` on the remaining write commands (Jira link, attachment, watcher,
+  comment edit, worklog, remote link, epic link, sprint and version writes;
+  Confluence attachment delete/upload/upload-batch, page move, label add).
+- `--overwrite` on attachment downloads.
+- Confluence commands accept page URLs and short links where a page id is expected.
+- `jira issue transitions` shows each transition's required fields and allowed
+  values; `jira epic link` finds the Epic Link field when `--epic-field-id` is
+  omitted; `jira dev-info get` reports which repository types failed.
+- `confluence comment list` shows inline-comment location, selection and
+  resolution; replies to inline comments stay inline.
+- Requests carry an `atls/<version>` User-Agent.
+
+### Fixed
+
+- Jira issues now show `fixVersions`, `resolutiondate`, `duedate` and
+  `environment`.
+- Attachment uploads send a media type (draw.io diagrams included), and `page copy`
+  keeps each attachment's media type.
+- `jira worklog list` returns every worklog, not only the first page.
+- `jira field options` uses the per-project create-metadata endpoint, falling back
+  to the older one.
+- Blog posts keep their content type on update and as comment containers.
+- `confluence page children` includes version and history.
+- `jira project issues` quotes the project key in its JQL.
+- `next:` hints are shell-quoted.
+- Documents too large to convert safely are refused up front with a clear reason,
+  and Markdown the converter cannot parse is refused with `markdown_parse_failed`.
+- A Basic-auth password keeps its spaces; a PAT with stray whitespace is trimmed,
+  and one with inner whitespace is refused without echoing it.
+
 ## [0.4.4] - 2026-10-20
 
 ### Fixed
