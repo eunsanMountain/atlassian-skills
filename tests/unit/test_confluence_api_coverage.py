@@ -142,5 +142,34 @@ def test_reply_keeps_the_parent_comment_container_type(client: ConfluenceClient)
     assert _json(post)["container"] == {"id": "500", "type": "blogpost"}
 
 
+# ---------------------------------------------------------------------------
+# page children: version and history metadata
+# ---------------------------------------------------------------------------
+
+
+@respx.mock
+def test_page_children_carry_version_and_last_update(cli_env: None) -> None:
+    child = {
+        "id": "201",
+        "type": "page",
+        "title": "Child",
+        "version": {"number": 7, "when": "2026-12-01T10:00:00.000Z"},
+        "history": {"createdDate": "2026-01-01T09:00:00.000Z"},
+    }
+    route = respx.get(f"{BASE_URL}/rest/api/content/100/child/page").mock(
+        return_value=httpx.Response(200, json={"results": [child], "_links": {}})
+    )
+
+    compact = runner.invoke(app, ["confluence", "page", "children", "100"])
+    as_json = runner.invoke(app, ["--format", "json", "confluence", "page", "children", "100"])
+
+    assert route.calls[0].request.url.params.get("expand") == "version,history"
+    assert compact.exit_code == 0, compact.output
+    assert compact.output.strip() == "201 | Child | page | space: | v7"
+    payload = json.loads(as_json.output)
+    assert payload[0]["created"] == "2026-01-01T09:00:00.000Z"
+    assert payload[0]["updated"] == "2026-12-01T10:00:00.000Z"
+
+
 def _json(route: respx.Route, index: int = 0) -> dict:
     return json.loads(route.calls[index].request.content)

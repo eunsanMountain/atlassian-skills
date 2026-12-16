@@ -295,7 +295,8 @@ class ConfluenceClient(BaseClient):
     ) -> list[Page]:
         items = self.get_paginated_links(
             f"/rest/api/content/{content_id_segment(page_id)}/child/page",
-            params={"limit": limit},
+            # version: number and last-modified time; history: creation date.
+            params={"limit": limit, "expand": "version,history"},
             items_key="results",
             limit=limit,
         )
