@@ -629,3 +629,29 @@ def test_a_precomputed_artifact_grades_a_page_with_inline_macros_as_the_fresh_as
 
     assert reused["status"] == fresh["status"]
     assert reused["findings"] == fresh["findings"]
+
+
+def test_a_precomputed_artifact_keeps_the_page_s_own_link_targets_as_the_fresh_assessment_does() -> None:
+    """A link target the page already holds is the page's, whatever its scheme.
+
+    The fresh assessment keeps the pulled link targets when it regenerates the page;
+    the reused artifact must too, or a push preflight reports the page's own link as
+    lost while the pull that wrote the file did not.
+    """
+
+    import cfxmark
+
+    from atlassian_skills.confluence.compatibility import compatibility_payload
+
+    storage = (
+        '<p>see <ac:structured-macro ac:name="status" ac:schema-version="1" '
+        'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+        '</ac:structured-macro> and <a href="ftp://files.example.com/a.txt">the file</a></p>'
+    )
+    artifact = cfxmark.to_md_artifact(storage, options=cfxmark.ConversionOptions(profile="editable"))
+
+    fresh = compatibility_payload("123", storage)
+    reused = compatibility_payload("123", storage, base_artifact=artifact)
+
+    assert reused["status"] == fresh["status"]
+    assert reused["findings"] == fresh["findings"]
