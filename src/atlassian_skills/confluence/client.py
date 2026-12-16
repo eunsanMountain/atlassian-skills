@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import base64
 import difflib
 import mimetypes
+import re
 import ssl
 from pathlib import Path
 from typing import Any, BinaryIO
+from urllib.parse import parse_qs, unquote
+
+import httpx
 
 from atlassian_skills.confluence.models import (
     Attachment,
@@ -43,6 +48,76 @@ _SNIFF_BYTES = 512
 def content_id_segment(value: str | int) -> str:
     """A page, comment or attachment id as a path segment: digits, or `att` and digits."""
     return numeric_path_segment(value, "Confluence content id", prefix="att")
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_PAGE_REF_HINT = (
+    "Give the numeric page id, or a link of the form .../pages/viewpage.action?pageId=N, "
+    ".../spaces/KEY/pages/N/..., or a .../x/... short link. A /display/SPACE/Title link names "
+    "the page by title only; its id is under Page Information."
+)
+_TINY_LINK_CODE = re.compile(r"[A-Za-z0-9_-]{1,11}")
+
+
+def _tiny_link_page_id(code: str) -> str | None:
+    """The page id a Confluence `/x/<code>` short link encodes, or None.
+
+    The code is the page id as 8 little-endian bytes in base64 with `/` written
+    as `-`, `+` as `_`, and the trailing `A`s and padding dropped.
+    """
+    if not _TINY_LINK_CODE.fullmatch(code):
+        return None
+    encoded = code.replace("-", "/").replace("_", "+").ljust(11, "A") + "="
+    try:
+        page_id = int.from_bytes(base64.b64decode(encoded, validate=True), "little")
+    except ValueError:
+        return None
+    return str(page_id) if page_id > 0 else None
+
+
+def page_id_from_ref(value: str, base_url: str) -> str:
+    """Read a page id from a page link on the configured site; anything else is returned unchanged.
+
+    Accepts `.../pages/viewpage.action?pageId=N`, `.../spaces/KEY/pages/N[/title]` and
+    `.../x/<code>` short links. A link to another site, or one that does not carry
+    the id itself (a `/display/SPACE/Title` link), is refused rather than resolved:
+    the same number on another site is another page, and a title lookup is a guess
+    at what the caller meant. A value that is not a link goes on to the usual
+    numeric check unchanged.
+    """
+    text = value.strip()
+    if "://" not in text:
+        return value
+    link = httpx.URL(text)
+    base = httpx.URL(base_url)
+    base_path = base.path.rstrip("/")
+    if (
+        link.scheme.lower() not in {"http", "https"}
+        or link.host.lower() != base.host.lower()
+        or (link.port or _DEFAULT_PORTS.get(link.scheme.lower())) != (base.port or _DEFAULT_PORTS.get(base.scheme))
+        or not (link.path == base_path or link.path.startswith(f"{base_path}/"))
+    ):
+        raise ValidationError(
+            "Page link is not on the configured Confluence site",
+            hint=_PAGE_REF_HINT,
+            context={"reason": "page_url_other_site"},
+        )
+    segments = [unquote(part) for part in link.path[len(base_path) :].split("/") if part]
+    page_id: str | None = None
+    if segments == ["pages", "viewpage.action"]:
+        ids = parse_qs(link.query.decode("ascii", errors="replace")).get("pageId", [])
+        page_id = ids[0] if len(ids) == 1 else None
+    elif len(segments) >= 4 and segments[0] == "spaces" and segments[2] == "pages":
+        page_id = segments[3]
+    elif len(segments) == 2 and segments[0] == "x":
+        page_id = _tiny_link_page_id(segments[1])
+    if page_id is None:
+        raise ValidationError(
+            "Page link does not carry a page id",
+            hint=_PAGE_REF_HINT,
+            context={"reason": "page_url_without_id"},
+        )
+    return page_id
 
 
 def _upload_media_type(filename: str, stream: BinaryIO) -> str:

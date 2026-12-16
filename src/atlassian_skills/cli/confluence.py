@@ -12,7 +12,7 @@ import typer
 from cfxmark.presentation import extract_presentation
 
 from atlassian_skills.confluence.client import _IF_EXISTS_MODES as IF_EXISTS_MODES
-from atlassian_skills.confluence.client import ConfluenceClient, content_id_segment
+from atlassian_skills.confluence.client import ConfluenceClient, content_id_segment, page_id_from_ref
 from atlassian_skills.confluence.diagnostics import headline_for
 from atlassian_skills.confluence.migration_preflight import describe_migration_code
 from atlassian_skills.confluence.page_copy import copy_page as copy_confluence_page
@@ -91,6 +91,11 @@ def _make_client(ctx_obj: dict[str, Any]) -> ConfluenceClient:
         verify=build_ssl_context(profile.ca_bundle),
         verbose=int(ctx_obj.get("verbose", 0)),
     )
+
+
+def _page_ref(client: ConfluenceClient, value: str) -> str:
+    """A page id argument, read from a page link on the configured site when given one."""
+    return page_id_from_ref(value, client.base_url) if "://" in value else value
 
 
 def _fmt(ctx_obj: dict[str, Any]) -> OutputFormat:
@@ -649,6 +654,7 @@ def page_get(
         except ManagedManifestError as error:
             raise ValidationError("Invalid passthrough prefix", context=error.context) from error
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
 
         # RAW format: return server response text verbatim (byte-preserving contract)
         if fmt == OutputFormat.RAW and body_repr is None:
@@ -758,7 +764,8 @@ def page_inspect(
     try:
         from atlassian_skills.confluence.page_inspect import inspect_page
 
-        result = inspect_page(_make_client(ctx.obj), page_id, intent=intent)
+        client = _make_client(ctx.obj)
+        result = inspect_page(client, _page_ref(client, page_id), intent=intent)
         typer.echo(format_output(result, fmt))
     except AtlasError as error:
         _handle_error(error, fmt)
@@ -804,6 +811,7 @@ def page_children(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         pages = client.get_children(page_id, limit=limit)
         typer.echo(format_output(pages, fmt))
     except AtlasError as e:
@@ -827,6 +835,7 @@ def page_history(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         page = client.get_page_history(page_id, version)
         if fmt == OutputFormat.MD:
             from atlassian_skills.core.format.markdown import format_page_md_document, format_page_md_header
@@ -865,6 +874,7 @@ def page_diff(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         diff = client.get_page_diff(page_id, from_ver, to_ver)
         if fmt == OutputFormat.JSON:
             typer.echo(json.dumps({"diff": diff}))
@@ -890,6 +900,7 @@ def page_images(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         images = client.get_page_images(page_id)
         typer.echo(format_output(images, fmt))
     except AtlasError as e:
@@ -935,6 +946,7 @@ def comment_list(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         comments = client.list_comments(page_id)
         typer.echo(format_output(comments, fmt))
     except AtlasError as e:
@@ -957,6 +969,7 @@ def label_list(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         labels = client.list_labels(page_id)
         typer.echo(format_output(labels, fmt))
     except AtlasError as e:
@@ -980,6 +993,7 @@ def attachment_list(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         attachments = client.list_attachments(page_id, limit=limit)
         typer.echo(format_output(attachments, fmt))
     except AtlasError as e:
@@ -1034,6 +1048,7 @@ def attachment_download_all(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         directory = output_dir if output_dir is not None else default_attachment_directory(page_id)
         paths = client.download_all_attachments(page_id, directory, overwrite=overwrite)
         data = [{"downloaded": str(p)} for p in paths]
@@ -1161,6 +1176,8 @@ def page_create(
             raise ValidationError("--body-file is required for this command", context={"reason": "body_file_required"})
         body = read_body(body_file=body_file)
         client = _make_client(ctx.obj)
+        if parent_id is not None:
+            parent_id = _page_ref(client, parent_id)
         from atlassian_skills.confluence.stateless_write import create_page_stateless
 
         next_action = [
@@ -1225,10 +1242,11 @@ def page_copy(
     ctx.ensure_object(dict)
     fmt = _resolve_fmt(ctx.obj, format)
     try:
+        client = _make_client(ctx.obj)
         result = copy_confluence_page(
-            _make_client(ctx.obj),
-            source_page_id,
-            destination_parent_id=parent_id,
+            client,
+            _page_ref(client, source_page_id),
+            destination_parent_id=_page_ref(client, parent_id),
             destination_space=space,
             title=title,
             include_attachments=include_attachments,
@@ -1299,6 +1317,7 @@ def page_update(
             raise ValidationError("--body-file is required for this command", context={"reason": "body_file_required"})
         body = read_body(body_file=body_file)
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         from atlassian_skills.confluence.stateless_write import (
             _require_full_replacement_consent,
             build_page_update_preflight,
@@ -1423,6 +1442,7 @@ def page_patch_text(
                 )
 
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         result = patch_text(
             client,
             page_id,
@@ -1456,6 +1476,7 @@ def page_delete(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
 
         if dry_run:
             typer.echo(
@@ -1493,6 +1514,8 @@ def page_move(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
+        target = _page_ref(client, target)
         if dry_run:
             path = (
                 f"/rest/api/content/{content_id_segment(page_id)}/move/{path_segment(position)}"
@@ -1530,6 +1553,7 @@ def comment_add(
         body_conversion = _resolve_body(body_file, body_format)
         body = body_conversion.body
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
 
         if dry_run:
             payload = {
@@ -1635,6 +1659,7 @@ def label_add(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         if dry_run:
             typer.echo(
                 format_dry_run(
@@ -1677,6 +1702,7 @@ def attachment_upload(
             typer.echo(f"Error: file not found: {file}", err=True)
             raise typer.Exit(1)
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         if dry_run:
             typer.echo(
                 format_dry_run(
@@ -1736,6 +1762,7 @@ def attachment_upload_batch(
                 typer.echo(f"Error: file not found: {f}", err=True)
                 raise typer.Exit(1)
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         if dry_run:
             if if_exists not in IF_EXISTS_MODES:
                 raise ValidationError(
@@ -1814,6 +1841,7 @@ def page_push_md(
 
         md_content = read_body(body_file=md_file)
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
 
         from atlassian_skills.confluence.push_md import push_md
 
@@ -1887,6 +1915,7 @@ def page_prepare_merge(
         from atlassian_skills.confluence.prepare_merge import prepare_merge
 
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         workspace = prepare_merge(
             client,
             page_id,
@@ -1924,6 +1953,7 @@ def page_recover_assets(
                 context={"reason": "body_file_not_found", "path": body_file},
             )
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         result = recover_assets(
             client,
             page_id,
@@ -1962,6 +1992,7 @@ def page_finalize_merge(
                     context={"reason": "managed_file_not_found", "path": name},
                 )
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         result = finalize_merge(
             client,
             page_id,
@@ -1988,6 +2019,7 @@ def page_pull_xhtml(
         from atlassian_skills.confluence.xhtml_workflow import pull_xhtml
 
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         typer.echo(format_output(pull_xhtml(client, page_id, output_path=Path(output)), fmt))
     except AtlasError as e:
         _handle_error(e, fmt)
@@ -2039,6 +2071,7 @@ def page_diff_xhtml(
                 context={"reason": "xhtml_file_not_found", "path": xhtml_file},
             )
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         result = diff_xhtml(client, page_id, path)
         if fmt == OutputFormat.JSON:
             typer.echo(format_output(result, fmt))
@@ -2077,6 +2110,7 @@ def page_push_xhtml(
                 context={"reason": "xhtml_file_not_found", "path": xhtml_file},
             )
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         result = push_xhtml(
             client,
             page_id,
@@ -2182,6 +2216,7 @@ def page_pull_md(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         output_path = Path(output)
 
         from atlassian_skills.confluence.pull_md import pull_md
@@ -2261,6 +2296,7 @@ def page_pull_batch(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        page_ids = [_page_ref(client, value) for value in page_ids]
         from atlassian_skills.confluence.pull_md import pull_pages_batch
 
         results = pull_pages_batch(
@@ -2328,6 +2364,7 @@ def page_diff_local(
             raise typer.Exit(1)
 
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
 
         from atlassian_skills.core.managed_file import read_managed_utf8
         from atlassian_skills.core.managed_manifest import ManagedManifestError, parse_managed_manifest
@@ -2497,6 +2534,7 @@ def page_compare(
 
         md_path = _managed_file_path(md_file, what="Comparing")
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         comparison = compare(client, page_id, md_path, base_file=Path(base_file) if base_file else None)
         payload = compare_payload(comparison, view=view)
         if write_workspace_dir:
@@ -2531,6 +2569,7 @@ def page_prepare_reconcile(
 
         md_path = _managed_file_path(md_file, what="Preparing a reconciliation")
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         target = Path(output_dir) if output_dir else md_path.with_name(f"{md_path.name}.reconcile")
         comparison = compare(client, page_id, md_path, base_file=Path(base_file) if base_file else None)
         typer.echo(format_output(write_workspace(comparison, output_dir=target, managed_path=md_path), fmt))
@@ -2569,6 +2608,7 @@ def page_record_reconciled_against(
                 context={"reason": "reconciled_file_not_found", "path": reconciled_file},
             )
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         typer.echo(
             format_output(
                 record_reconciled_against(
@@ -2608,6 +2648,7 @@ def page_rebaseline(
 
         md_path = _managed_file_path(md_file, what="Rebaselining")
         client = _make_client(ctx.obj)
+        page_id = _page_ref(client, page_id)
         typer.echo(
             format_output(rebaseline(client, page_id, md_path, accept_remote_baseline=accept_remote_baseline), fmt)
         )

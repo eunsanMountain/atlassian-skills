@@ -277,5 +277,159 @@ def test_create_readback_failure_names_the_created_page_id() -> None:
     assert excinfo.value.context == {"reason": "page_create_readback_failed", "page_id": "900"}
 
 
+# ---------------------------------------------------------------------------
+# page id arguments: page URLs and tiny links on the configured site
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [
+        ("123456", "123456"),
+        (f"{BASE_URL}/pages/viewpage.action?pageId=123456", "123456"),
+        (f"{BASE_URL}/pages/viewpage.action?spaceKey=SP&pageId=123456#anchor", "123456"),
+        (f"{BASE_URL}/spaces/SP/pages/123456/Some+Title", "123456"),
+        (f"{BASE_URL}/spaces/SP/pages/123456", "123456"),
+        (f"{BASE_URL}/x/AgAB", "65538"),
+        (f"{BASE_URL}/x/0gKWSQ", "1234567890"),
+        (f"{BASE_URL}/x/-_lQ", "5302783"),
+    ],
+)
+def test_page_id_from_ref_reads_page_urls_and_tiny_links(ref: str, expected: str) -> None:
+    from atlassian_skills.confluence.client import page_id_from_ref
+
+    assert page_id_from_ref(ref, BASE_URL) == expected
+
+
+def test_page_id_from_ref_honours_a_context_path() -> None:
+    from atlassian_skills.confluence.client import page_id_from_ref
+
+    base = "https://wiki.example.com/confluence"
+    assert page_id_from_ref(f"{base}/x/AgAB", base) == "65538"
+    assert page_id_from_ref(f"{base}/pages/viewpage.action?pageId=7", base) == "7"
+
+
+@pytest.mark.parametrize(
+    ("ref", "reason"),
+    [
+        (f"{BASE_URL}/display/SP/Some+Title", "page_url_without_id"),
+        (f"{BASE_URL}/pages/viewpage.action?title=Home&spaceKey=SP", "page_url_without_id"),
+        (f"{BASE_URL}/pages/viewpage.action?pageId=1&pageId=2", "page_url_without_id"),
+        (f"{BASE_URL}/x/not*base64", "page_url_without_id"),
+        ("https://other.example.com/pages/viewpage.action?pageId=123456", "page_url_other_site"),
+        ("https://confluence.example.com:8443/pages/viewpage.action?pageId=1", "page_url_other_site"),
+        ("https://wiki.example.com/other/x/AgAB", "page_url_other_site"),
+    ],
+)
+def test_page_id_from_ref_refuses_what_it_cannot_read_without_guessing(ref: str, reason: str) -> None:
+    from atlassian_skills.confluence.client import page_id_from_ref
+    from atlassian_skills.core.errors import ValidationError
+
+    base = "https://wiki.example.com/confluence" if "wiki.example.com" in ref else BASE_URL
+    with pytest.raises(ValidationError) as excinfo:
+        page_id_from_ref(ref, base)
+
+    assert excinfo.value.context == {"reason": reason}
+    assert excinfo.value.hint
+
+
+@respx.mock
+def test_cli_page_get_accepts_a_viewpage_url(cli_env: None) -> None:
+    route = respx.get(url__regex=rf"{BASE_URL}/rest/api/content/123456(\?.*)?$").mock(
+        return_value=httpx.Response(200, json={**_BLOGPOST, "id": "123456", "type": "page"})
+    )
+
+    result = runner.invoke(app, ["confluence", "page", "get", f"{BASE_URL}/pages/viewpage.action?pageId=123456"])
+
+    assert result.exit_code == 0, result.output
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_cli_page_delete_dry_run_resolves_a_tiny_link(cli_env: None) -> None:
+    result = runner.invoke(app, ["--format", "json", "confluence", "page", "delete", f"{BASE_URL}/x/AgAB", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["url"] == f"{BASE_URL}/rest/api/content/65538"
+
+
+@respx.mock
+def test_cli_page_move_resolves_page_and_target_urls(cli_env: None) -> None:
+    route = respx.post(f"{BASE_URL}/rest/api/content/65538/move/append/target/123456").mock(
+        return_value=httpx.Response(200, json={"id": "65538"})
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "confluence",
+            "page",
+            "move",
+            f"{BASE_URL}/x/AgAB",
+            "--target",
+            f"{BASE_URL}/spaces/SP/pages/123456/Parent",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_cli_page_move_dry_run_resolves_page_and_target_links(cli_env: None) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            "json",
+            "confluence",
+            "page",
+            "move",
+            f"{BASE_URL}/x/AgAB",
+            "--target",
+            f"{BASE_URL}/pages/viewpage.action?pageId=123456",
+            "--dry-run",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["url"] == f"{BASE_URL}/rest/api/content/65538/move/append/target/123456"
+
+
+@respx.mock
+def test_cli_comment_add_dry_run_resolves_a_page_link(cli_env: None, tmp_path: Path) -> None:
+    body = tmp_path / "c.html"
+    body.write_text("<p>hi</p>")
+
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            "json",
+            "confluence",
+            "comment",
+            "add",
+            f"{BASE_URL}/spaces/SP/pages/123456/Title",
+            "--body-file",
+            str(body),
+            "--dry-run",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["body"]["container"]["id"] == "123456"
+
+
+@respx.mock
+def test_cli_refuses_a_display_url_before_any_request(cli_env: None) -> None:
+    route = respx.get(url__regex=rf"{BASE_URL}/.*")
+
+    result = runner.invoke(app, ["confluence", "page", "get", f"{BASE_URL}/display/SP/Some+Title"])
+
+    assert result.exit_code != 0
+    assert "page id" in result.output.lower()
+    assert route.call_count == 0
+
+
 def _json(route: respx.Route, index: int = 0) -> dict:
     return json.loads(route.calls[index].request.content)
