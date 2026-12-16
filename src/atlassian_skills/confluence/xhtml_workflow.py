@@ -43,6 +43,7 @@ from atlassian_skills.confluence.sidecar import (
 )
 from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import StaleError, ValidationError
+from atlassian_skills.core.site_identity import same_site
 
 #: Declared so a fragment of Confluence storage parses on its own. The server
 #: never sends these declarations -- the body is a fragment, not a document --
@@ -353,6 +354,13 @@ def push_xhtml(
             "This page is managed as Markdown, so publishing storage would overwrite that.",
             hint="Switch with 'atls confluence page set-authority' if storage is meant to be authoritative.",
             context={"reason": "markdown_is_authoritative", "page_id": page_id},
+        )
+
+    if not same_site(sidecar.site, getattr(client, "base_url", None)):
+        raise ValidationError(
+            "This storage document was pulled from a different Confluence site.",
+            hint="Pull the page from the site you are publishing to, or use the profile for the site it came from.",
+            context={"reason": "xhtml_sidecar_site_mismatch", "page_id": page_id},
         )
 
     page = client.get_page(page_id)

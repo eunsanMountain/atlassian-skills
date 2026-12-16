@@ -29,8 +29,11 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from atlassian_skills.core.attachment_io import atomic_write_bytes
+from atlassian_skills.core.errors import ValidationError
+from atlassian_skills.core.site_identity import same_site
 
 SCHEMA = "atls-jira-description-v1"
 
@@ -90,6 +93,37 @@ class DescriptionBinding:
         known = {key: value for key, value in payload.items() if key != "schema"}
         attachments = tuple(dict(item) for item in known.pop("attachments", ()) or ())
         return cls(attachments=attachments, **known)
+
+
+def assert_bound_issue(binding: DescriptionBinding, fields: dict[str, Any], *, path: Path, key: str) -> None:
+    """Refuse when the issue this file claims is not the issue in front of us.
+
+    A binding with no issue id cannot say where it came from, so it matches nothing.
+    """
+
+    if not binding.issue_id or binding.issue_id != fields["id"]:
+        raise ValidationError(
+            "This file was pulled from a different issue than the one being pushed to.",
+            hint="Check the key, or pull the intended issue again.",
+            context={
+                "reason": "description_binding_issue_mismatch",
+                "path": str(path),
+                "bound_issue_id": binding.issue_id,
+                "target_issue_id": fields["id"],
+                "requested_key": key,
+            },
+        )
+
+
+def assert_bound_site(binding: DescriptionBinding, *, site: object, path: Path, key: str) -> None:
+    """Refuse when the site this file claims is not the client's site, or is not recorded."""
+
+    if not same_site(binding.site, site):
+        raise ValidationError(
+            "This file was pulled from a different Jira site than the one being pushed to.",
+            hint="Pull the issue from the site you are publishing to, or use the profile for the site it came from.",
+            context={"reason": "description_binding_site_mismatch", "path": str(path), "requested_key": key},
+        )
 
 
 def write_binding(description_path: Path, binding: DescriptionBinding) -> Path:

@@ -537,7 +537,7 @@ def test_the_exact_wiki_writer_discloses_the_same_write_window_as_the_markdown_o
 
     client = FakeIssue("Original body")
     path = tmp_path / "d.wiki"
-    pull_wiki(client, "PROJ-1", output_path=path)
+    pull_wiki(client, "PROJ-1", output_path=path, site=client.base_url)
     path.write_text("Edited body\n", encoding="utf-8")
 
     result = push_wiki(client, "PROJ-1", path)

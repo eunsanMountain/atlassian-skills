@@ -31,6 +31,8 @@ from atlassian_skills.core.attachment_io import atomic_write_bytes
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
+    assert_bound_issue,
+    assert_bound_site,
     binding_path,
     read_binding,
     source_sha256,
@@ -207,7 +209,7 @@ def push_wiki(
 
     fields, remote = read_issue(client, key)
     if binding is not None:
-        _assert_still_bound(binding, fields, remote, path=path, key=key)
+        _assert_still_bound(binding, fields, remote, path=path, key=key, site=getattr(client, "base_url", None))
 
     if body == remote:
         return {"status": "no_change", "key": fields["key"], "updated": str(fields.get("updated") or "")}
@@ -290,21 +292,12 @@ def _assert_still_bound(
     *,
     path: Path,
     key: str,
+    site: object,
 ) -> None:
     """Refuse when the issue this file claims is not the issue in front of us."""
 
-    if binding.issue_id and fields["id"] and binding.issue_id != fields["id"]:
-        raise ValidationError(
-            "This file was pulled from a different issue than the one being pushed to.",
-            hint="Check the key, or pull the intended issue again.",
-            context={
-                "reason": "description_binding_issue_mismatch",
-                "path": str(path),
-                "bound_issue_id": binding.issue_id,
-                "target_issue_id": fields["id"],
-                "requested_key": key,
-            },
-        )
+    assert_bound_issue(binding, fields, path=path, key=key)
+    assert_bound_site(binding, site=site, path=path, key=key)
 
     if source_sha256(remote) != binding.source_sha256:
         raise ConflictError(

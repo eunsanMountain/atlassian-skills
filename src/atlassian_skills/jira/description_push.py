@@ -46,6 +46,8 @@ import cfxmark
 from atlassian_skills.core.errors import ConflictError, NotFoundError, ValidationError
 from atlassian_skills.jira.description_binding import (
     DescriptionBinding,
+    assert_bound_issue,
+    assert_bound_site,
     read_binding,
     source_sha256,
     write_binding,
@@ -355,6 +357,9 @@ def push_md(
     # proof runs against THIS read, not against the binding alone, so an
     # attachment that moved since the pull is part of what is being proven.
     fields, remote = read_issue(client, key)
+    # Before a pending write is settled: settling can resend it, and a record
+    # pulled from another site must not be replayed against this one.
+    assert_bound_site(binding, site=getattr(client, "base_url", None), path=path, key=key)
 
     if pending is not None:
         settled = _settle_pending(pending, path, binding, markdown, candidate, fields, remote, key=key, dry_run=dry_run)
@@ -710,18 +715,7 @@ def _assert_still_bound(
     path: Path,
     key: str,
 ) -> None:
-    if binding.issue_id and fields["id"] and binding.issue_id != fields["id"]:
-        raise ValidationError(
-            "This file was pulled from a different issue than the one being pushed to.",
-            hint="Check the key, or pull the intended issue again.",
-            context={
-                "reason": "description_binding_issue_mismatch",
-                "path": str(path),
-                "bound_issue_id": binding.issue_id,
-                "target_issue_id": fields["id"],
-                "requested_key": key,
-            },
-        )
+    assert_bound_issue(binding, fields, path=path, key=key)
     if source_sha256(remote) != binding.source_sha256:
         raise ConflictError(
             "The description changed on the server after this file was pulled.",

@@ -85,4 +85,19 @@ def site_fingerprint(raw: str) -> str:
     return f"sha256:{digest}"
 
 
-__all__ = ["normalize_site_url", "site_fingerprint"]
+def same_site(recorded: object, current: object) -> bool:
+    """Whether a site recorded beside a local file names the client's site.
+
+    False when either value is missing or outside the accepted grammar: a record
+    that cannot say where it came from does not match anywhere.
+    """
+
+    if not isinstance(recorded, str) or not isinstance(current, str):
+        return False
+    try:
+        return normalize_site_url(recorded) == normalize_site_url(current)
+    except ValueError:
+        return False
+
+
+__all__ = ["normalize_site_url", "same_site", "site_fingerprint"]

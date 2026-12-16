@@ -829,6 +829,7 @@ _NOT_CONTENT_BEARING = {
     "core/publication.py": "publication state names",
     "core/tls.py": "trust store configuration",
     "jira/client.py": "issue type ids from create-meta; the hint names only the caller's own project key and type",
+    "jira/description_binding.py": "issue ids, the requested key and the local path; never the site or a body",
     "jira/description_merge.py": "paths to the three files it wrote, not their contents",
 }
 
