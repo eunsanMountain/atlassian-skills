@@ -500,8 +500,15 @@ class ConfluenceClient(BaseClient):
             raise
         return out
 
-    def fetch_attachment_bytes(self, att_id: str, download_link: str | None = None) -> bytes:
-        """Fetch attachment bytes without selecting or invoking a local writer."""
+    def fetch_attachment_bytes(
+        self, att_id: str, download_link: str | None = None, *, media_type: str | None = None
+    ) -> bytes:
+        """Fetch attachment bytes without selecting or invoking a local writer.
+
+        ``media_type`` is the attachment's declared type, when the caller has it; without a
+        download link it is read from the metadata fetched for the link. It lets an HTML
+        page served in place of a non-HTML attachment be recognised as a login page.
+        """
         if not download_link:
             meta = self.get(f"/rest/api/content/{content_id_segment(att_id)}", params={"expand": ""}).json()
             download_link = meta.get("_links", {}).get("download")
@@ -509,7 +516,10 @@ class ConfluenceClient(BaseClient):
                 from atlassian_skills.core.errors import NotFoundError
 
                 raise NotFoundError(f"No download link found for attachment {att_id}")
-        return self.get_attachment_bytes(download_link)
+            extensions = meta.get("extensions")
+            if media_type is None and isinstance(extensions, dict) and isinstance(extensions.get("mediaType"), str):
+                media_type = extensions["mediaType"]
+        return self.get_attachment_bytes(download_link, media_type=media_type)
 
     def download_all_attachments(self, page_id: str, output_dir: str | Path, *, overwrite: bool = False) -> list[Path]:
         """Download all attachments for a page to output_dir.
@@ -534,7 +544,9 @@ class ConfluenceClient(BaseClient):
             if not overwrite:
                 refuse_existing_destinations(dest for _, dest in planned)
             for att, dest in planned:
-                content = self.fetch_attachment_bytes(att.id, att.links.download if att.links else None)
+                content = self.fetch_attachment_bytes(
+                    att.id, att.links.download if att.links else None, media_type=att.media_type
+                )
                 batch.add(dest, content)
                 paths.append(dest)
             batch.commit()

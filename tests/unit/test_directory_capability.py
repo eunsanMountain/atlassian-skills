@@ -142,9 +142,11 @@ def test_bulk_attachment_download_binds_parent_before_remote_listing(tmp_path: P
 
         def list_attachments(self, _page_id: str) -> list[SimpleNamespace]:
             self._swap()
-            return [SimpleNamespace(id="attachment-1", title="asset.bin", links=None)]
+            return [SimpleNamespace(id="attachment-1", title="asset.bin", links=None, media_type=None)]
 
-        def fetch_attachment_bytes(self, _attachment_id: str, _download_link: str | None) -> bytes:
+        def fetch_attachment_bytes(
+            self, _attachment_id: str, _download_link: str | None, *, media_type: str | None = None
+        ) -> bytes:
             return b"managed"
 
         def get_attachment_content(self, _issue_key: str) -> list[SimpleNamespace]:

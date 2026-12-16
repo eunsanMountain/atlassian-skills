@@ -133,6 +133,41 @@ def test_confluence_download_refuses_seraph_login_reason(tmp_path: Path) -> None
     assert not (tmp_path / "a.bin").exists()
 
 
+_CONF_ATTACHMENT = {
+    "id": "att7",
+    "type": "attachment",
+    "title": "a.png",
+    "version": {"number": 1},
+    "extensions": {"mediaType": "image/png", "fileSize": 4},
+    "_links": {"download": "/download/attachments/5/a.png"},
+}
+_UNMARKED_HTML = b"<html><body>Session expired</body></html>"
+
+
+@respx.mock
+def test_confluence_download_all_refuses_html_for_a_non_html_attachment(tmp_path: Path) -> None:
+    respx.get(f"{CONF}/rest/api/content/5/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [_CONF_ATTACHMENT], "size": 1, "_links": {}})
+    )
+    respx.get(f"{CONF}/download/attachments/5/a.png").mock(
+        return_value=httpx.Response(200, content=_UNMARKED_HTML, headers={"Content-Type": "text/html"})
+    )
+    with pytest.raises(AuthError):
+        ConfluenceClient(CONF, CRED).download_all_attachments("5", tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+@respx.mock
+def test_confluence_single_download_uses_the_metadata_media_type(tmp_path: Path) -> None:
+    respx.get(f"{CONF}/rest/api/content/att7").mock(return_value=httpx.Response(200, json=_CONF_ATTACHMENT))
+    respx.get(f"{CONF}/download/attachments/5/a.png").mock(
+        return_value=httpx.Response(200, content=_UNMARKED_HTML, headers={"Content-Type": "text/html"})
+    )
+    with pytest.raises(AuthError):
+        ConfluenceClient(CONF, CRED).download_attachment("att7", tmp_path / "a.png")
+    assert not (tmp_path / "a.png").exists()
+
+
 @respx.mock
 def test_redirect_to_dashboard_is_reported_as_login() -> None:
     respx.get(f"{JIRA}/secure/attachment/10/report.pdf").mock(
