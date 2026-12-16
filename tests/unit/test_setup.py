@@ -102,6 +102,28 @@ class TestSetupDoesNotFollowLinks:
         assert victim.read_bytes() == b"keep-me"
         assert target.is_symlink()
 
+    def test_a_link_outside_home_is_named_as_such(self, tmp_path: Path) -> None:
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / "target.md"
+        target.symlink_to(self._victim(tmp_path))
+
+        assert "outside your home directory" in _install(source, target)
+
+    def test_a_hard_linked_target_is_not_called_a_link_outside_home(self, tmp_path: Path) -> None:
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / "target.md"
+        target.write_text("# Old content", encoding="utf-8")
+        (tmp_path / "other-name.md").hardlink_to(target)
+
+        msg = _install(source, target)
+
+        assert "skipped" in msg
+        assert "outside your home directory" not in msg
+        assert "hard link" in msg
+        assert target.read_text(encoding="utf-8") == "# Old content"
+
     def test_install_does_not_write_the_backup_through_a_link(self, tmp_path: Path) -> None:
         victim = self._victim(tmp_path)
         source = tmp_path / "source.md"

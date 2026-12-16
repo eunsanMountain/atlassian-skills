@@ -82,7 +82,7 @@ def _refuse_command_storage_in_shared_file(target: Path, info: os.stat_result, c
         return
     raise UnsafeConfigFileError(
         f'Refusing storage = "command": {target} is '
-        + ("writable by other users" if shared else "owned by another user"),
+        + ("writable by group or others" if shared else "owned by another user"),
         hint=f"Make it yours and private (chmod 600 {target}), or use another storage mode.",
         context={"reason": "config_file_writable_by_others" if shared else "config_file_not_owned"},
     )
@@ -113,9 +113,11 @@ def save_config(config: Config, path: Path | None = None) -> None:
     target = path if path is not None else config_path()
     if target.is_symlink():
         resolved = target.resolve()
-        if not resolved.is_relative_to(Path.home().resolve()) or (resolved.exists() and not resolved.is_file()):
+        outside_home = not resolved.is_relative_to(Path.home().resolve())
+        if outside_home or (resolved.exists() and not resolved.is_file()):
             raise UnsafeConfigFileError(
-                f"Refusing to write {target}: it is a link outside your home directory or not to an ordinary file",
+                f"Refusing to write {target}: it is a link "
+                + ("outside your home directory" if outside_home else "to something that is not an ordinary file"),
                 hint="Edit the file the link points to directly.",
                 context={"reason": "config_file_is_symlink"},
             )

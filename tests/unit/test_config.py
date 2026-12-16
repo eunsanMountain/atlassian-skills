@@ -630,6 +630,7 @@ class TestSaveConfigFile:
             save_config(Config(default_profile="new"), link)
 
         assert caught.value.code == "CONFIG_FILE_UNSAFE"
+        assert "outside your home directory" in caught.value.message
         assert link.is_symlink()
         assert real.read_text(encoding="utf-8") == 'default_profile = "kept"\n'
 
@@ -641,6 +642,8 @@ class TestSaveConfigFile:
             save_config(Config(default_profile="new"), link)
 
         assert caught.value.code == "CONFIG_FILE_UNSAFE"
+        assert "outside your home directory" not in caught.value.message
+        assert "not an ordinary file" in caught.value.message
         assert (home / "dotfiles").is_dir()
         assert list((home / "dotfiles").iterdir()) == []
 
@@ -665,6 +668,7 @@ class TestLoadConfigCommandStorage:
         assert caught.value.code == "CONFIG_FILE_UNSAFE"
         assert "print-secret-marker" not in caught.value.message
         assert str(path) in caught.value.message
+        assert "writable by group or others" in caught.value.message
 
     def test_command_storage_in_a_file_owned_by_someone_else_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
