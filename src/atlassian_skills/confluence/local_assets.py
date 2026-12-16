@@ -231,6 +231,13 @@ def resolve_local_assets(markdown: str, *, base_dir: Path) -> tuple[LocalAsset, 
                 # below. See `test_managed_error_redaction`, which now covers this module.
                 context={"reason": "asset_outside_base", "reference": reference},
             )
+        # Judged on the resolved path below the base, so a link to a hidden file counts.
+        if any(part.startswith(".") for part in candidate.relative_to(base).parts):
+            raise ValidationError(
+                f"Image reference names a hidden file or directory: {reference}",
+                hint="Hidden files hold configuration and credentials; move the image to a visible path.",
+                context={"reason": "asset_hidden_path", "reference": reference},
+            )
         if not candidate.is_file():
             raise ValidationError(
                 f"Image reference does not exist: {reference}",

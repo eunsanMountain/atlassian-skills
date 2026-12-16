@@ -99,6 +99,30 @@ def test_a_missing_file_is_refused_not_skipped(tmp_path: Path) -> None:
     assert refused.value.context["reason"] == "asset_missing"
 
 
+@pytest.mark.parametrize("reference", [".hidden.png", ".git/pic.png", "sub/../.cache/pic.png", "alias.png"])
+def test_a_hidden_file_or_directory_is_refused(tmp_path: Path, reference: str) -> None:
+    """Hidden names hold configuration and credentials, not pictures; a link to one counts."""
+
+    for name in (".hidden.png", ".git/pic.png", ".cache/pic.png"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        _write(tmp_path, name)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "alias.png").symlink_to(tmp_path / ".hidden.png")
+    with pytest.raises(ValidationError) as refused:
+        resolve_local_assets(f"![]({reference})", base_dir=tmp_path)
+    assert refused.value.context["reason"] == "asset_hidden_path"
+
+
+def test_a_base_directory_under_a_hidden_directory_is_fine(tmp_path: Path) -> None:
+    """Control: only the part below the base directory is judged."""
+
+    base = tmp_path / ".notes" / "docs"
+    base.mkdir(parents=True)
+    _write(base, "pic.png")
+    [asset] = resolve_local_assets("![](pic.png)", base_dir=base)
+    assert asset.filename == "pic.png"
+
+
 def test_a_file_that_is_not_an_image_is_refused(tmp_path: Path) -> None:
     """A Markdown image reference pointing at something else is a mistake worth
     surfacing here, rather than guessing a type for the server to reject later."""
