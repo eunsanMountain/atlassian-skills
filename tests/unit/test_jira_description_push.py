@@ -523,6 +523,11 @@ def test_a_reference_to_a_file_the_issue_does_not_have_is_refused(tmp_path: Path
     assert "attachment_reference_unresolved" in caught.value.context["findings"]
     assert caught.value.context["unresolved_attachment_references"] == ["missing.png"]
     assert issue.puts == 0
+    # The filename comes from the document, so it is named in text, never handed over
+    # as a command to run against whatever local file has that name.
+    actions = caught.value.context["next_actions"]
+    upload = [action for action in actions if "missing.png" in action["label"]]
+    assert upload and all("argv" not in action for action in upload)
 
 
 def test_an_attachment_the_body_never_mentions_does_not_block_the_push(

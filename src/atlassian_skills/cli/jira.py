@@ -9,7 +9,7 @@ import typer
 
 from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.config import get_profile, load_config
-from atlassian_skills.core.dryrun import format_dry_run
+from atlassian_skills.core.dryrun import display_command, format_dry_run
 from atlassian_skills.core.errors import AtlasError, ValidationError, request_context_line
 from atlassian_skills.core.format import OutputFormat, format_output
 from atlassian_skills.core.format.markdown import (
@@ -342,8 +342,9 @@ def _emit_read_projection_warning(ctx: typer.Context, report: JiraReadReport, is
     for loss in report.losses:
         typer.echo(f"         {loss}", err=True)
     for action in report.to_dict(issue_key).get("next_actions", []):
-        typer.echo(f"         next: atls {' '.join(action['argv'])}", err=True)
-        break
+        if action.get("argv"):
+            typer.echo(f"         next: {display_command(list(action['argv']))}", err=True)
+            break
 
 
 def _output_with_write_diagnostics(
@@ -1284,7 +1285,8 @@ def issue_update(
             typer.echo(format_output(_output_with_write_diagnostics(ctx, result_output, fmt, body_conversion), fmt))
         if readback.get("description_matches_sent") is False:
             typer.echo("WARNING  the server stored a different body than was sent", err=True)
-            typer.echo(f"         next: atls jira issue get {key} --fields description --format=raw", err=True)
+            hint = display_command(["jira", "issue", "get", key, "--fields", "description", "--format=raw"])
+            typer.echo(f"         next: {hint}", err=True)
     except AtlasError as e:
         _handle_error(e, fmt)
 

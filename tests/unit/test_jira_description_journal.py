@@ -412,6 +412,8 @@ def test_a_local_edit_over_a_write_that_landed_settles_before_publishing(
     assert action["argv"][:5] == ["jira", "issue", "description", "md", "push"]
     assert "--md-file" in action["argv"]
     assert not any("<" in part for part in action["argv"])
+    # A remote write; the caller decides whether to publish now.
+    assert action["requires_user_approval"] is True
 
     published = _push(issue, path)
 

@@ -297,8 +297,9 @@ def _next_actions(proof: dict[str, Any], key: str, path: Path) -> list[dict[str,
     for name in proof["unresolved_attachment_references"]:
         actions.append(
             {
-                "label": f"attach {name} to the issue, then push again",
-                "argv": ["jira", "attachment", "upload", key, name],
+                # The name comes from the document, so no argv: running one would
+                # upload whatever local file happens to carry that name.
+                "label": f"attach the file the description calls {name!r} to the issue, then push again",
                 "requires_user_approval": True,
             }
         )
@@ -636,7 +637,7 @@ def _settle_pending(
                 {
                     "label": "publish the local edit now that the interrupted write is settled",
                     "argv": ["jira", "issue", "description", "md", "push", fields["key"], "--md-file", str(path)],
-                    "requires_user_approval": False,
+                    "requires_user_approval": True,
                 }
             ]
         return result

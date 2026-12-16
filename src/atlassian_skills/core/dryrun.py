@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
+import subprocess
 from typing import Any
 
 from atlassian_skills.core.errors import strip_url_userinfo
@@ -59,3 +62,13 @@ def format_dry_run(
             else:
                 lines.append(f"  Body: {body_str}")
     return "\n".join(lines)
+
+
+def display_command(argv: list[str]) -> str:
+    """Render ``atls`` plus argv as one shell-safe line for a ``next:`` hint.
+
+    Parts of argv can come from the user or the server (an issue key, a page id,
+    a path), so each is quoted for the shell the user is likely to paste into.
+    """
+    full = ["atls", *argv]
+    return subprocess.list2cmdline(full) if os.name == "nt" else shlex.join(full)

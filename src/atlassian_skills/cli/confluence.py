@@ -18,7 +18,7 @@ from atlassian_skills.confluence.page_copy import copy_page as copy_confluence_p
 from atlassian_skills.confluence.read_projection import assess_read_projection
 from atlassian_skills.core.auth import resolve_credential
 from atlassian_skills.core.config import get_profile, load_config
-from atlassian_skills.core.dryrun import format_dry_run
+from atlassian_skills.core.dryrun import display_command, format_dry_run
 from atlassian_skills.core.errors import (
     AtlasError,
     ExitCode,
@@ -207,10 +207,10 @@ def _emit_compatibility_diagnostics(ctx: typer.Context, payload: Any, *, written
     for action in payload.get("next_actions") or []:
         argv = list(action.get("argv") or ())
         if not action.get("requires_user_approval"):
-            typer.echo(f"         next: atls {' '.join(argv)}", err=True)
+            typer.echo(f"         next: {display_command(argv)}", err=True)
             break
         if _writes_nothing_remote(argv):
-            typer.echo(f"         next: atls {' '.join(argv)}   [read the findings above first]", err=True)
+            typer.echo(f"         next: {display_command(argv)}   [read the findings above first]", err=True)
             break
 
 
@@ -254,7 +254,7 @@ def _emit_projection_diagnostics(ctx: typer.Context, report: Any, page_id: str) 
         where = f"  at {omission.semantic_path}" if omission.semantic_path else ""
         typer.echo(f"         {omission.label}{where}", err=True)
     for action in _next_actions_for(report, page_id):
-        typer.echo(f"         next: atls {' '.join(action['argv'])}", err=True)
+        typer.echo(f"         next: {display_command(list(action['argv']))}", err=True)
         break
 
 

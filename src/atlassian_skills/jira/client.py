@@ -236,7 +236,8 @@ class JiraClient(BaseClient):
         jql_extra: str | None = None,
         limit: int = 50,
     ) -> SearchResult:
-        jql = f'project="{key}"'
+        literal = key.replace("\\", "\\\\").replace('"', '\\"')
+        jql = f'project="{literal}"'
         if jql_extra:
             jql += f" AND {jql_extra}"
         return self.search(jql, max_results=limit)
