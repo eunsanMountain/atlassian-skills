@@ -121,7 +121,8 @@ def test_delete_issue_404_raises_not_found(client: JiraClient) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. get_field_options — via createmeta
+# 2. get_field_options — via the older createmeta, on a server without the
+#    per-project create-meta endpoints (they answer 404)
 # ---------------------------------------------------------------------------
 
 
@@ -148,6 +149,9 @@ def test_get_field_options_returns_values(client: JiraClient) -> None:
             }
         ]
     }
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/2/issue/createmeta/[^/]+/issuetypes").mock(
+        return_value=httpx.Response(404)
+    )
     respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=payload))
 
     result = client.get_field_options("priority", "PROJ", "Task")
@@ -172,6 +176,9 @@ def test_get_field_options_empty_when_field_not_found(client: JiraClient) -> Non
             }
         ]
     }
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/2/issue/createmeta/[^/]+/issuetypes").mock(
+        return_value=httpx.Response(404)
+    )
     respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=payload))
 
     result = client.get_field_options("nonexistent_field", "PROJ", "Task")
@@ -182,6 +189,9 @@ def test_get_field_options_empty_when_field_not_found(client: JiraClient) -> Non
 @respx.mock
 def test_get_field_options_empty_when_no_projects(client: JiraClient) -> None:
     payload: dict[str, Any] = {"projects": []}
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/2/issue/createmeta/[^/]+/issuetypes").mock(
+        return_value=httpx.Response(404)
+    )
     respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=payload))
 
     result = client.get_field_options("priority", "PROJ", "Task")
@@ -204,6 +214,9 @@ def test_get_field_options_passes_project_key_param(client: JiraClient) -> None:
             }
         ]
     }
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/2/issue/createmeta/[^/]+/issuetypes").mock(
+        return_value=httpx.Response(404)
+    )
     route = respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=payload))
 
     result = client.get_field_options("customfield_10020", "MYPROJ", "Bug")
