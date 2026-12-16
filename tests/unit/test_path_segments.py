@@ -239,6 +239,10 @@ def test_bitbucket_dry_run_prints_the_encoded_url() -> None:
         "/rest/api/2/issue/X/../../y",
         "/rest/api/2/issue/./PROJ-1",
         "/rest/api/2/issue/PROJ-1/%2e%2e/x",
+        # A path parameter after `;` does not stop some servers reading the segment as a dot segment.
+        "/rest/api/2/issue/X/..;x/..;/y",
+        "/rest/api/2/issue/.;x/PROJ-1",
+        "/rest/api/2/issue/X/%2e%2e%3bx/y",
         "/rest/api/2/issue/PROJ-1?flag=on",
         "/rest/api/2/issue/PROJ-1#/comment/1",
     ],

@@ -54,6 +54,9 @@ ESCAPING_LINKS = [
     "https://h.example.com/wiki/../outside/x",
     "https://h.example.com/wikiother/x",
     "//h.example.com/outside/x",
+    "/download/..;x/..;/outside/x",
+    "https://h.example.com/wiki/x/..;/outside/x",
+    "/download/.;x/%2e%2e;/%2e%2e;/outside/x",
 ]
 
 

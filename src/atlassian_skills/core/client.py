@@ -137,6 +137,11 @@ def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return url.scheme, url.host, _effective_port(url)
 
 
+def _is_dot_segment(segment: str) -> bool:
+    """`.` or `..`, also with a `;` path parameter (`..;x`), which some servers ignore."""
+    return segment.split(";", 1)[0] in {".", ".."}
+
+
 def contained_server_path(base_url: str, path: str) -> str:
     """Return ``path`` if requesting it stays under ``base_url``'s path, else refuse.
 
@@ -157,7 +162,7 @@ def contained_server_path(base_url: str, path: str) -> str:
         raise refused
     # Decoded once, as the server would; a backslash is a separator to some servers.
     decoded = unquote(parts.path).replace("\\", "/")
-    if any(segment in {".", ".."} for segment in decoded.split("/")):
+    if any(_is_dot_segment(segment) for segment in decoded.split("/")):
         raise refused
     if parts.scheme:
         base_path = urlsplit(base_url).path.rstrip("/")
@@ -293,7 +298,7 @@ class BaseClient:
                 context={"reason": "query_in_request_path"},
             )
         raw_path = path.split("#", 1)[0].split("?", 1)[0]
-        if any(unquote(part) in {".", ".."} for part in raw_path.split("/")):
+        if any(_is_dot_segment(unquote(part)) for part in raw_path.split("/")):
             raise ValidationError(
                 "Request path contains a '.' or '..' segment",
                 context={"reason": "dot_segment_in_request_path"},
