@@ -8,6 +8,7 @@ import typer
 
 from atlassian_skills.bitbucket.client import BitbucketClient
 from atlassian_skills.core.auth import resolve_credential
+from atlassian_skills.core.client import path_segment
 from atlassian_skills.core.config import get_profile, load_config
 from atlassian_skills.core.dryrun import format_dry_run
 from atlassian_skills.core.errors import AtlasError, request_context_line
@@ -457,7 +458,9 @@ def pr_create(
         if reviewer_list:
             payload["reviewers"] = [{"user": {"name": r}} for r in reviewer_list]
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests"
+            )
             typer.echo(format_dry_run("POST", url, body=payload, fmt=fmt.value))
             return
         result = client.create_pull_request(
@@ -494,7 +497,9 @@ def pr_update(
         if reviewer_list is not None:
             payload["reviewers"] = [{"user": {"name": r}} for r in reviewer_list]
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}"
+            )
             typer.echo(format_dry_run("PUT", url, body=payload, fmt=fmt.value))
             return
         result = client.update_pull_request(
@@ -521,7 +526,9 @@ def pr_merge(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/merge"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/merge"
+            )
             payload: dict[str, Any] = {}
             if strategy:
                 payload["strategyId"] = strategy
@@ -548,7 +555,9 @@ def pr_decline(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/decline"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/decline"
+            )
             typer.echo(format_dry_run("POST", url, fmt=fmt.value))
             return
         result = client.decline_pull_request(project, repo, pr_id)
@@ -572,7 +581,9 @@ def pr_approve(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/approve"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/approve"
+            )
             typer.echo(format_dry_run("POST", url, fmt=fmt.value))
             return
         participant = client.approve_pull_request(project, repo, pr_id)
@@ -598,7 +609,9 @@ def pr_unapprove(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/approve"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/approve"
+            )
             typer.echo(format_dry_run("DELETE", url, fmt=fmt.value))
             return
         client.unapprove_pull_request(project, repo, pr_id)
@@ -623,9 +636,9 @@ def pr_needs_work(
         client = _make_client(ctx.obj)
         if dry_run:
             slug = client._get_current_user_slug()
-            url = (
-                f"{client.base_url}{client.API}/projects/{project}/repos/{repo}"
-                f"/pull-requests/{pr_id}/participants/{slug}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}"
+                f"/pull-requests/{pr_id}/participants/{path_segment(slug)}"
             )
             typer.echo(format_dry_run("PUT", url, body={"status": "NEEDS_WORK"}, fmt=fmt.value))
             return
@@ -650,7 +663,9 @@ def pr_reopen(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/reopen"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/reopen"
+            )
             typer.echo(format_dry_run("POST", url, fmt=fmt.value))
             return
         result = client.reopen_pull_request(project, repo, pr_id)
@@ -694,7 +709,9 @@ def comment_add(
         if anchor:
             payload["anchor"] = anchor
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/comments"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/comments"
+            )
             typer.echo(format_dry_run("POST", url, body=payload, fmt=fmt.value))
             return
         result = client.add_pull_request_comment(project, repo, pr_id, text=text, anchor=anchor)
@@ -726,7 +743,9 @@ def comment_reply(
         text = read_body(body_file=body_file)
         payload: dict[str, Any] = {"text": text, "parent": {"id": comment_id}}
         if dry_run:
-            url = f"{client.base_url}{client.API}/projects/{project}/repos/{repo}/pull-requests/{pr_id}/comments"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests/{pr_id}/comments"
+            )
             typer.echo(format_dry_run("POST", url, body=payload, fmt=fmt.value))
             return
         result = client.reply_to_comment(project, repo, pr_id, comment_id, text=text)
@@ -765,8 +784,8 @@ def comment_update(
         if version is not None:
             payload["version"] = version
         if dry_run:
-            url = (
-                f"{client.base_url}{client.API}/projects/{project}/repos/{repo}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}"
                 f"/pull-requests/{pr_id}/comments/{comment_id}"
             )
             typer.echo(format_dry_run("PUT", url, body=payload, fmt=fmt.value))
@@ -797,8 +816,8 @@ def comment_delete(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = (
-                f"{client.base_url}{client.API}/projects/{project}/repos/{repo}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}"
                 f"/pull-requests/{pr_id}/comments/{comment_id}"
             )
             params: dict[str, Any] = {}
@@ -830,8 +849,8 @@ def comment_resolve(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = (
-                f"{client.base_url}{client.API}/projects/{project}/repos/{repo}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}"
                 f"/pull-requests/{pr_id}/comments/{comment_id}"
             )
             typer.echo(format_dry_run("PUT", url, body={"state": "RESOLVED"}, fmt=fmt.value))
@@ -862,8 +881,8 @@ def comment_reopen(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = (
-                f"{client.base_url}{client.API}/projects/{project}/repos/{repo}"
+            url = client.url_for(
+                f"{client.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}"
                 f"/pull-requests/{pr_id}/comments/{comment_id}"
             )
             typer.echo(format_dry_run("PUT", url, body={"state": "OPEN"}, fmt=fmt.value))
@@ -952,7 +971,7 @@ def task_create(
             "text": text,
         }
         if dry_run:
-            url = f"{client.base_url}{client.API}/tasks"
+            url = client.url_for(f"{client.API}/tasks")
             typer.echo(format_dry_run("POST", url, body=payload, fmt=fmt.value))
             return
         result = client.create_task(text=text, comment_id=comment_id)
@@ -988,7 +1007,7 @@ def task_update(
         if text:
             payload["text"] = text
         if dry_run:
-            url = f"{client.base_url}{client.API}/tasks/{task_id}"
+            url = client.url_for(f"{client.API}/tasks/{task_id}")
             typer.echo(format_dry_run("PUT", url, body=payload, fmt=fmt.value))
             return
         result = client.update_task(task_id, state=state, text=text)
@@ -1014,7 +1033,7 @@ def task_delete(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            url = f"{client.base_url}{client.API}/tasks/{task_id}"
+            url = client.url_for(f"{client.API}/tasks/{task_id}")
             typer.echo(format_dry_run("DELETE", url, fmt=fmt.value))
             return
         client.delete_task(task_id)

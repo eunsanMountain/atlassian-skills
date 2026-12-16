@@ -8,6 +8,7 @@ from typing import Any
 import typer
 
 from atlassian_skills.core.auth import resolve_credential
+from atlassian_skills.core.client import numeric_path_segment, path_segment
 from atlassian_skills.core.config import get_profile, load_config
 from atlassian_skills.core.dryrun import display_command, format_dry_run
 from atlassian_skills.core.errors import AtlasError, ValidationError, request_context_line
@@ -1271,7 +1272,9 @@ def issue_update(
 
         if dry_run:
             _emit_conversion_warnings(ctx, body_conversion.warnings + body_conversion.losses)
-            typer.echo(format_dry_run("PUT", f"{client.base_url}/rest/api/2/issue/{key}", body={"fields": fields}))
+            typer.echo(
+                format_dry_run("PUT", client.url_for(f"/rest/api/2/issue/{path_segment(key)}"), body={"fields": fields})
+            )
             return
 
         result = client.update_issue(key, fields=fields or None)
@@ -1309,7 +1312,7 @@ def issue_delete(
     try:
         client = _make_client(ctx.obj)
         if dry_run:
-            typer.echo(format_dry_run("DELETE", f"{client.base_url}/rest/api/2/issue/{key}"))
+            typer.echo(format_dry_run("DELETE", client.url_for(f"/rest/api/2/issue/{path_segment(key)}")))
             return
         client.delete_issue(key)
         if fmt == OutputFormat.COMPACT:
@@ -1384,7 +1387,9 @@ def issue_transition(
             if comment:
                 body["update"] = {"comment": [{"add": {"body": comment}}]}
             _emit_conversion_warnings(ctx, comment_conversion.warnings + comment_conversion.losses)
-            typer.echo(format_dry_run("POST", f"{client.base_url}/rest/api/2/issue/{key}/transitions", body=body))
+            typer.echo(
+                format_dry_run("POST", client.url_for(f"/rest/api/2/issue/{path_segment(key)}/transitions"), body=body)
+            )
             return
 
         if transition_id is None:
@@ -1447,7 +1452,11 @@ def comment_add(
         if dry_run:
             client = _make_client(ctx.obj)
             _emit_conversion_warnings(ctx, body_conversion.warnings + body_conversion.losses)
-            typer.echo(format_dry_run("POST", f"{client.base_url}/rest/api/2/issue/{key}/comment", body={"body": text}))
+            typer.echo(
+                format_dry_run(
+                    "POST", client.url_for(f"/rest/api/2/issue/{path_segment(key)}/comment"), body={"body": text}
+                )
+            )
             return
         client = _make_client(ctx.obj)
         result = client.add_comment(key, text)
@@ -1511,7 +1520,9 @@ def comment_delete(
             typer.echo(
                 format_dry_run(
                     "DELETE",
-                    f"{client.base_url}/rest/api/2/issue/{key}/comment/{comment_id}",
+                    client.url_for(
+                        f"/rest/api/2/issue/{path_segment(key)}/comment/{numeric_path_segment(comment_id, 'Comment id')}"
+                    ),
                 )
             )
             return
@@ -1847,7 +1858,7 @@ def attachment_upload(
             typer.echo(
                 format_dry_run(
                     "POST",
-                    f"{client.base_url}/rest/api/2/issue/{key}/attachments",
+                    client.url_for(f"/rest/api/2/issue/{path_segment(key)}/attachments"),
                     headers={"X-Atlassian-Token": "nocheck"},
                     body=f"[multipart: {file}]",
                 )

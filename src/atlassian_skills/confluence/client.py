@@ -22,7 +22,7 @@ from atlassian_skills.core.attachment_io import (
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import BaseClient, contained_server_path
+from atlassian_skills.core.client import BaseClient, contained_server_path, numeric_path_segment, path_segment
 from atlassian_skills.core.errors import AtlasError, ValidationError
 from atlassian_skills.core.pagination import DEFAULT_MAX_PAGINATION_PAGES
 from atlassian_skills.jira.models import User
@@ -37,6 +37,11 @@ _IF_EXISTS_MODES = frozenset({"skip", "version", "replace"})
 _DRAWIO_MEDIA_TYPE = "application/vnd.jgraph.mxfile"
 _UTF8_BOM = b"\xef\xbb\xbf"
 _SNIFF_BYTES = 512
+
+
+def content_id_segment(value: str | int) -> str:
+    """A page, comment or attachment id as a path segment: digits, or `att` and digits."""
+    return numeric_path_segment(value, "Confluence content id", prefix="att")
 
 
 def _upload_media_type(filename: str, stream: BinaryIO) -> str:
@@ -79,7 +84,7 @@ class ConfluenceClient(BaseClient):
     ) -> str:
         """Return verbatim response text (byte-preserving raw contract)."""
         return self.get(
-            f"/rest/api/content/{page_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}",
             params={"expand": expand},
         ).text
 
@@ -90,7 +95,7 @@ class ConfluenceClient(BaseClient):
     ) -> dict[str, Any]:
         """Return the verbatim server JSON response (byte-preserving raw contract)."""
         result: dict[str, Any] = self.get(
-            f"/rest/api/content/{page_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}",
             params={"expand": expand},
         ).json()
         return result
@@ -106,7 +111,7 @@ class ConfluenceClient(BaseClient):
             parts = [p.strip() for p in expand.split(",") if not p.strip().startswith("body")]
             expand = ",".join(parts) if parts else "version,space,history"
         data = self.get(
-            f"/rest/api/content/{page_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}",
             params={"expand": expand},
         ).json()
         return Page.model_validate(data)
@@ -118,7 +123,7 @@ class ConfluenceClient(BaseClient):
     ) -> Page:
         """Get a specific historical version of a page."""
         data = self.get(
-            f"/rest/api/content/{page_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}",
             params={
                 "status": "historical",
                 "version": version,
@@ -151,7 +156,7 @@ class ConfluenceClient(BaseClient):
     def _get_version_body(self, page_id: str, version: int) -> str:
         """Fetch a historical version and extract its body text."""
         data: dict[str, Any] = self.get(
-            f"/rest/api/content/{page_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}",
             params={
                 "status": "historical",
                 "version": version,
@@ -245,7 +250,7 @@ class ConfluenceClient(BaseClient):
                     context={"reason": "pagination_cycle"},
                 )
             seen_next_urls.add(next_url)
-            next_page = self.get(contained_server_path(self.base_url, next_url)).json()
+            next_page = self.get(contained_server_path(self.base_url, next_url), server_link=True).json()
             page_count += 1
             pages.extend(_extract_pages(next_page.get("results", [])))
             next_url = next_page.get("_links", {}).get("next")
@@ -270,7 +275,7 @@ class ConfluenceClient(BaseClient):
         limit: int = 25,
     ) -> list[Page]:
         items = self.get_paginated_links(
-            f"/rest/api/content/{page_id}/child/page",
+            f"/rest/api/content/{content_id_segment(page_id)}/child/page",
             params={"limit": limit},
             items_key="results",
             limit=limit,
@@ -289,7 +294,7 @@ class ConfluenceClient(BaseClient):
         # /rest/api/space/{key}/content nests pages under "page.results",
         # not top-level "results", so we can't use get_paginated_links directly.
         resp = self.get(
-            f"/rest/api/space/{space_key}/content",
+            f"/rest/api/space/{path_segment(space_key)}/content",
             params={"type": "page", "expand": "ancestors", "limit": limit},
         ).json()
         page_section = resp.get("page", {})
@@ -316,7 +321,7 @@ class ConfluenceClient(BaseClient):
         page_id: str,
     ) -> list[Comment]:
         items = self.get_paginated_links(
-            f"/rest/api/content/{page_id}/child/comment",
+            f"/rest/api/content/{content_id_segment(page_id)}/child/comment",
             params={"expand": "body.view.value,version", "depth": "all"},
             items_key="results",
         )
@@ -327,7 +332,7 @@ class ConfluenceClient(BaseClient):
     # ------------------------------------------------------------------
 
     def list_labels(self, page_id: str) -> list[Label]:
-        data = self.get(f"/rest/api/content/{page_id}/label").json()
+        data = self.get(f"/rest/api/content/{content_id_segment(page_id)}/label").json()
         items: list[Any] = data if isinstance(data, list) else data.get("results", [])
         return [Label.model_validate(i) for i in items]
 
@@ -342,7 +347,7 @@ class ConfluenceClient(BaseClient):
     ) -> list[Attachment]:
         page_size = min(limit, 200) if limit is not None else 200
         items = self.get_paginated_links(
-            f"/rest/api/content/{page_id}/child/attachment",
+            f"/rest/api/content/{content_id_segment(page_id)}/child/attachment",
             params={"limit": page_size, "expand": "version,extensions.mediaType,extensions.fileSize"},
             items_key="results",
             limit=limit,
@@ -385,7 +390,7 @@ class ConfluenceClient(BaseClient):
     def fetch_attachment_bytes(self, att_id: str, download_link: str | None = None) -> bytes:
         """Fetch attachment bytes without selecting or invoking a local writer."""
         if not download_link:
-            meta = self.get(f"/rest/api/content/{att_id}", params={"expand": ""}).json()
+            meta = self.get(f"/rest/api/content/{content_id_segment(att_id)}", params={"expand": ""}).json()
             download_link = meta.get("_links", {}).get("download")
             if not download_link:
                 from atlassian_skills.core.errors import NotFoundError
@@ -439,11 +444,8 @@ class ConfluenceClient(BaseClient):
         group_name: str = "confluence-users",
         limit: int = 200,
     ) -> list[User]:
-        from urllib.parse import quote
-
-        encoded_group = quote(group_name, safe="")
         items = self.get_paginated_links(
-            f"/rest/api/group/{encoded_group}/member",
+            f"/rest/api/group/{path_segment(group_name)}/member",
             params={"limit": limit},
             items_key="results",
             limit=limit,
@@ -519,11 +521,11 @@ class ConfluenceClient(BaseClient):
             "body": {body_format: {"value": body, "representation": body_format}},
             "version": version,
         }
-        return self.put(f"/rest/api/content/{page_id}", json=payload).json()  # type: ignore[no-any-return]
+        return self.put(f"/rest/api/content/{content_id_segment(page_id)}", json=payload).json()  # type: ignore[no-any-return]
 
     def delete_page(self, page_id: str) -> None:
         """Delete a Confluence page."""
-        self.delete(f"/rest/api/content/{page_id}")
+        self.delete(f"/rest/api/content/{content_id_segment(page_id)}")
 
     def move_page(
         self,
@@ -533,7 +535,7 @@ class ConfluenceClient(BaseClient):
     ) -> dict[str, Any]:
         """Move a page relative to a target (append|above|below)."""
         return self.post(  # type: ignore[no-any-return]
-            f"/rest/api/content/{page_id}/move/{position}/target/{target_id}",
+            f"/rest/api/content/{content_id_segment(page_id)}/move/{path_segment(position)}/target/{content_id_segment(target_id)}",
         ).json()
 
     # ------------------------------------------------------------------
@@ -572,7 +574,7 @@ class ConfluenceClient(BaseClient):
         Fetches the parent comment to resolve its container page, then creates
         a new comment under that page with the parent as an ancestor.
         """
-        parent = self.get(f"/rest/api/content/{comment_id}?expand=container").json()
+        parent = self.get(f"/rest/api/content/{content_id_segment(comment_id)}", params={"expand": "container"}).json()
         container_id = parent.get("container", {}).get("id", comment_id)
 
         payload: dict[str, Any] = {
@@ -598,7 +600,7 @@ class ConfluenceClient(BaseClient):
         """Add labels to a page."""
         payload = [{"name": name, "prefix": "global"} for name in labels]
         return self.post(  # type: ignore[no-any-return]
-            f"/rest/api/content/{page_id}/label",
+            f"/rest/api/content/{content_id_segment(page_id)}/label",
             json=payload,
         ).json()
 
@@ -653,9 +655,9 @@ class ConfluenceClient(BaseClient):
         media_type: str | None = None,
     ) -> dict[str, Any]:
         """Low-level attachment upload using httpx multipart."""
-        url = f"/rest/api/content/{page_id}/child/attachment"
+        url = f"/rest/api/content/{content_id_segment(page_id)}/child/attachment"
         if attachment_id is not None:
-            url = f"{url}/{attachment_id}/data"
+            url = f"{url}/{path_segment(attachment_id)}/data"
         upload_filename = filename or path.name
 
         def upload(stream: BinaryIO) -> Any:
@@ -757,4 +759,4 @@ class ConfluenceClient(BaseClient):
 
     def delete_attachment(self, att_id: str) -> None:
         """Delete an attachment by its content ID."""
-        self.delete(f"/rest/api/content/{att_id}")
+        self.delete(f"/rest/api/content/{content_id_segment(att_id)}")

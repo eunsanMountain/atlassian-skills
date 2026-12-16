@@ -10,7 +10,7 @@ from atlassian_skills.core.attachment_io import (
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import BaseClient
+from atlassian_skills.core.client import BaseClient, numeric_path_segment, path_segment
 from atlassian_skills.core.errors import AtlasError, ValidationError
 from atlassian_skills.jira.models import (
     Board,
@@ -95,7 +95,7 @@ class JiraClient(BaseClient):
             params["fields"] = ",".join(fields)
         if expand:
             params["expand"] = expand
-        data = self.get(f"/rest/api/2/issue/{key}", params=params or None).json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}", params=params or None).json()
         return Issue.model_validate(data)
 
     def get_issue_raw_text(
@@ -110,7 +110,7 @@ class JiraClient(BaseClient):
             params["fields"] = ",".join(fields)
         if expand:
             params["expand"] = expand
-        return self.get(f"/rest/api/2/issue/{key}", params=params or None).text
+        return self.get(f"/rest/api/2/issue/{path_segment(key)}", params=params or None).text
 
     def get_issue_raw(
         self,
@@ -123,7 +123,7 @@ class JiraClient(BaseClient):
             params["fields"] = ",".join(fields)
         if expand:
             params["expand"] = expand
-        result: dict[str, Any] = self.get(f"/rest/api/2/issue/{key}", params=params or None).json()
+        result: dict[str, Any] = self.get(f"/rest/api/2/issue/{path_segment(key)}", params=params or None).json()
         return result
 
     _IMAGE_EXTENSIONS: frozenset[str] = frozenset(
@@ -131,7 +131,7 @@ class JiraClient(BaseClient):
     )
 
     def get_issue_images(self, key: str) -> list[dict[str, Any]]:
-        data = self.get(f"/rest/api/2/issue/{key}", params={"fields": "attachment"}).json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}", params={"fields": "attachment"}).json()
         attachments: list[dict[str, Any]] = data.get("fields", {}).get("attachment", data.get("attachments", []))
         result: list[dict[str, Any]] = []
         for a in attachments:
@@ -149,7 +149,7 @@ class JiraClient(BaseClient):
 
     def get_issue_dates(self, key: str) -> dict[str, str | None]:
         data: dict[str, Any] = self.get(
-            f"/rest/api/2/issue/{key}",
+            f"/rest/api/2/issue/{path_segment(key)}",
             params={"fields": "duedate,created,updated,resolutiondate"},
         ).json()
         fields = data.get("fields", data)
@@ -162,7 +162,7 @@ class JiraClient(BaseClient):
         }
 
     def get_issue_sla(self, key: str) -> dict[str, Any]:
-        result: dict[str, Any] = self.get(f"/rest/servicedeskapi/request/{key}/sla").json()
+        result: dict[str, Any] = self.get(f"/rest/servicedeskapi/request/{path_segment(key)}/sla").json()
         return result
 
     # ------------------------------------------------------------------
@@ -183,7 +183,7 @@ class JiraClient(BaseClient):
         return SearchResult.model_validate(data)
 
     def get_transitions(self, key: str) -> list[Transition]:
-        data = self.get(f"/rest/api/2/issue/{key}/transitions").json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/transitions").json()
         # Real API: {"transitions": [...]}; fixture / some endpoints: plain list
         items: list[Any] = data if isinstance(data, list) else data.get("transitions", [])
         return [Transition.model_validate(t) for t in items]
@@ -243,12 +243,12 @@ class JiraClient(BaseClient):
         return self.search(jql, max_results=limit)
 
     def get_project_versions(self, key: str) -> list[ProjectVersion]:
-        data = self.get(f"/rest/api/2/project/{key}/versions").json()
+        data = self.get(f"/rest/api/2/project/{path_segment(key)}/versions").json()
         items: list[Any] = data if isinstance(data, list) else data.get("values", [])
         return [ProjectVersion.model_validate(v) for v in items]
 
     def get_project_components(self, key: str) -> list[ProjectComponent]:
-        data = self.get(f"/rest/api/2/project/{key}/components").json()
+        data = self.get(f"/rest/api/2/project/{path_segment(key)}/components").json()
         items: list[Any] = data if isinstance(data, list) else data.get("values", [])
         return [ProjectComponent.model_validate(c) for c in items]
 
@@ -282,7 +282,7 @@ class JiraClient(BaseClient):
         params: dict[str, Any] = {"maxResults": limit}
         if jql:
             params["jql"] = jql
-        data = self.get(f"/rest/agile/1.0/board/{board_id}/issue", params=params).json()
+        data = self.get(f"/rest/agile/1.0/board/{path_segment(board_id)}/issue", params=params).json()
         items: list[Any] = data.get("issues", []) if isinstance(data, dict) else data
         return [Issue.model_validate(i) for i in items]
 
@@ -290,7 +290,7 @@ class JiraClient(BaseClient):
         params: dict[str, Any] = {}
         if state:
             params["state"] = state
-        data = self.get(f"/rest/agile/1.0/board/{board_id}/sprint", params=params or None).json()
+        data = self.get(f"/rest/agile/1.0/board/{path_segment(board_id)}/sprint", params=params or None).json()
         items: list[Any] = data if isinstance(data, list) else data.get("values", [])
         return [Sprint.model_validate(s) for s in items]
 
@@ -305,7 +305,7 @@ class JiraClient(BaseClient):
         """Return numeric issue ID. Accepts either a key (PROJ-123) or numeric ID."""
         if key_or_id.isdigit():
             return key_or_id
-        resp = self.get(f"/rest/api/2/issue/{key_or_id}", params={"fields": ""})
+        resp = self.get(f"/rest/api/2/issue/{path_segment(key_or_id)}", params={"fields": ""})
         return str(resp.json()["id"])
 
     def get_dev_info(self, key: str) -> dict[str, Any]:
@@ -348,11 +348,11 @@ class JiraClient(BaseClient):
         return [LinkType.model_validate(lt) for lt in items]
 
     def list_worklogs(self, key: str) -> WorklogList:
-        data = self.get(f"/rest/api/2/issue/{key}/worklog").json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/worklog").json()
         return WorklogList.model_validate(data)
 
     def list_watchers(self, key: str) -> WatcherList:
-        data = self.get(f"/rest/api/2/issue/{key}/watchers").json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/watchers").json()
         return WatcherList.model_validate(data)
 
     # ==================================================================
@@ -422,7 +422,7 @@ class JiraClient(BaseClient):
         Never raises — a lookup failure returns no ids, so the caller keeps what it had.
         """
         try:
-            data = self.get(f"/rest/api/2/issue/createmeta/{project_key}/issuetypes").json()
+            data = self.get(f"/rest/api/2/issue/createmeta/{path_segment(project_key)}/issuetypes").json()
         except (AtlasError, ValueError):
             return []
         values = data.get("values", []) if isinstance(data, dict) else []
@@ -453,7 +453,7 @@ class JiraClient(BaseClient):
             body["fields"] = fields
         if update:
             body["update"] = update
-        resp = self.put(f"/rest/api/2/issue/{key}", json=body)
+        resp = self.put(f"/rest/api/2/issue/{path_segment(key)}", json=body)
         if resp.status_code == 204:
             return None
         result: dict[str, Any] = resp.json()
@@ -461,7 +461,7 @@ class JiraClient(BaseClient):
 
     def delete_issue(self, key: str) -> None:
         """DELETE /rest/api/2/issue/{key} — delete an issue (204)."""
-        self.delete(f"/rest/api/2/issue/{key}")
+        self.delete(f"/rest/api/2/issue/{path_segment(key)}")
 
     def transition_issue(
         self,
@@ -478,7 +478,7 @@ class JiraClient(BaseClient):
             body["update"] = {
                 "comment": [{"add": {"body": comment}}],
             }
-        self.post(f"/rest/api/2/issue/{key}/transitions", json=body)
+        self.post(f"/rest/api/2/issue/{path_segment(key)}/transitions", json=body)
 
     # ------------------------------------------------------------------
     # Comment / Worklog
@@ -486,7 +486,7 @@ class JiraClient(BaseClient):
 
     def list_comments(self, key: str) -> list[JiraComment]:
         """GET /rest/api/2/issue/{key}/comment — list all comments."""
-        data = self.get(f"/rest/api/2/issue/{key}/comment").json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/comment").json()
         items: list[Any] = data.get("comments", []) if isinstance(data, dict) else []
         return [JiraComment.model_validate(c) for c in items]
 
@@ -500,20 +500,20 @@ class JiraClient(BaseClient):
         payload: dict[str, Any] = {"body": body}
         if visibility:
             payload["visibility"] = visibility
-        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{key}/comment", json=payload).json()
+        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{path_segment(key)}/comment", json=payload).json()
         return result
 
     def edit_comment(self, key: str, comment_id: str, body: str) -> dict[str, Any]:
         """PUT /rest/api/2/issue/{key}/comment/{id}."""
         result: dict[str, Any] = self.put(
-            f"/rest/api/2/issue/{key}/comment/{comment_id}",
+            f"/rest/api/2/issue/{path_segment(key)}/comment/{numeric_path_segment(comment_id, 'Comment id')}",
             json={"body": body},
         ).json()
         return result
 
     def delete_comment(self, key: str, comment_id: str) -> None:
         """DELETE /rest/api/2/issue/{key}/comment/{id} — 204."""
-        self.delete(f"/rest/api/2/issue/{key}/comment/{comment_id}")
+        self.delete(f"/rest/api/2/issue/{path_segment(key)}/comment/{numeric_path_segment(comment_id, 'Comment id')}")
 
     def add_worklog(
         self,
@@ -528,7 +528,7 @@ class JiraClient(BaseClient):
             payload["comment"] = comment
         if started:
             payload["started"] = started
-        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{key}/worklog", json=payload).json()
+        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{path_segment(key)}/worklog", json=payload).json()
         return result
 
     # ------------------------------------------------------------------
@@ -557,7 +557,7 @@ class JiraClient(BaseClient):
 
     def list_remote_issue_links(self, key: str) -> list[dict[str, Any]]:
         """GET /rest/api/2/issue/{key}/remotelink."""
-        data = self.get(f"/rest/api/2/issue/{key}/remotelink").json()
+        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/remotelink").json()
         if isinstance(data, list):
             return data
         return []
@@ -573,12 +573,12 @@ class JiraClient(BaseClient):
         payload: dict[str, Any] = {"object": {"url": url, "title": title}}
         if relationship:
             payload["relationship"] = relationship
-        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{key}/remotelink", json=payload).json()
+        result: dict[str, Any] = self.post(f"/rest/api/2/issue/{path_segment(key)}/remotelink", json=payload).json()
         return result
 
     def remove_issue_link(self, link_id: str) -> None:
         """DELETE /rest/api/2/issueLink/{id} — 204."""
-        self.delete(f"/rest/api/2/issueLink/{link_id}")
+        self.delete(f"/rest/api/2/issueLink/{numeric_path_segment(link_id, 'Issue link id')}")
 
     def link_to_epic(self, key: str, epic_key: str, epic_field_id: str) -> dict[str, Any] | None:
         """PUT /rest/api/2/issue/{key} — set epic link via customfield."""
@@ -592,7 +592,7 @@ class JiraClient(BaseClient):
         """POST /rest/api/2/issue/{key}/watchers — body is a plain JSON string (204)."""
         self.request(
             "POST",
-            f"/rest/api/2/issue/{key}/watchers",
+            f"/rest/api/2/issue/{path_segment(key)}/watchers",
             json=username,
         )
 
@@ -600,7 +600,7 @@ class JiraClient(BaseClient):
         """DELETE /rest/api/2/issue/{key}/watchers?username={user} — 204."""
         self.request(
             "DELETE",
-            f"/rest/api/2/issue/{key}/watchers",
+            f"/rest/api/2/issue/{path_segment(key)}/watchers",
             params={"username": username},
         )
 
@@ -648,12 +648,12 @@ class JiraClient(BaseClient):
             payload["endDate"] = end_date
         if goal is not None:
             payload["goal"] = goal
-        result: dict[str, Any] = self.put(f"/rest/agile/1.0/sprint/{sprint_id}", json=payload).json()
+        result: dict[str, Any] = self.put(f"/rest/agile/1.0/sprint/{path_segment(sprint_id)}", json=payload).json()
         return result
 
     def add_issues_to_sprint(self, sprint_id: int | str, issue_keys: list[str]) -> None:
         """POST /rest/agile/1.0/sprint/{id}/issue — 204."""
-        self.post(f"/rest/agile/1.0/sprint/{sprint_id}/issue", json={"issues": issue_keys})
+        self.post(f"/rest/agile/1.0/sprint/{path_segment(sprint_id)}/issue", json={"issues": issue_keys})
 
     # ------------------------------------------------------------------
     # Version
@@ -701,7 +701,7 @@ class JiraClient(BaseClient):
         with open(p, "rb") as f:
             resp = self.request(
                 "POST",
-                f"/rest/api/2/issue/{key}/attachments",
+                f"/rest/api/2/issue/{path_segment(key)}/attachments",
                 files={"file": (p.name, f, media_type)},
                 headers={"X-Atlassian-Token": "nocheck"},
                 retryable=False,
@@ -711,14 +711,16 @@ class JiraClient(BaseClient):
 
     def delete_attachment(self, att_id: str) -> None:
         """DELETE /rest/api/2/attachment/{id} — 204."""
-        self.delete(f"/rest/api/2/attachment/{att_id}")
+        self.delete(f"/rest/api/2/attachment/{numeric_path_segment(att_id, 'Attachment id')}")
 
     # ------------------------------------------------------------------
     # Attachments (read)
     # ------------------------------------------------------------------
 
     def get_attachment_content(self, key: str) -> list[JiraAttachment]:
-        data: dict[str, Any] = self.get(f"/rest/api/2/issue/{key}", params={"fields": "attachment"}).json()
+        data: dict[str, Any] = self.get(
+            f"/rest/api/2/issue/{path_segment(key)}", params={"fields": "attachment"}
+        ).json()
         items: list[dict[str, Any]] = data.get("fields", {}).get("attachment", data.get("attachments", []))
         return [JiraAttachment.model_validate(a) for a in items]
 
@@ -764,12 +766,14 @@ class JiraClient(BaseClient):
         return result
 
     def get_service_desk_queues(self, sd_id: int | str) -> list[dict[str, Any]]:
-        data: Any = self.get(f"/rest/servicedeskapi/servicedesk/{sd_id}/queue").json()
+        data: Any = self.get(f"/rest/servicedeskapi/servicedesk/{path_segment(sd_id)}/queue").json()
         result: list[dict[str, Any]] = data.get("values", data) if isinstance(data, dict) else data
         return result
 
     def get_queue_issues(self, sd_id: int | str, queue_id: int | str) -> list[dict[str, Any]]:
-        data: Any = self.get(f"/rest/servicedeskapi/servicedesk/{sd_id}/queue/{queue_id}/issue").json()
+        data: Any = self.get(
+            f"/rest/servicedeskapi/servicedesk/{path_segment(sd_id)}/queue/{path_segment(queue_id)}/issue"
+        ).json()
         raw = data.get("issues", data.get("values", data)) if isinstance(data, dict) else data
         result: list[dict[str, Any]] = list(raw) if raw is not None else []
         return result

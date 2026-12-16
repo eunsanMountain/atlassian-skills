@@ -18,7 +18,7 @@ from atlassian_skills.bitbucket.models import (
     Task,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import BaseClient
+from atlassian_skills.core.client import BaseClient, path_segment, path_segments
 from atlassian_skills.core.errors import NotFoundError, ValidationError
 from atlassian_skills.core.pagination import DEFAULT_MAX_PAGINATION_PAGES
 
@@ -146,7 +146,7 @@ class BitbucketClient(BaseClient):
 
     def get_project(self, key: str) -> Project:
         """GET /rest/api/1.0/projects/{projectKey}"""
-        data = self.get(f"{self.API}/projects/{key}").json()
+        data = self.get(f"{self.API}/projects/{path_segment(key)}").json()
         return Project.model_validate(data)
 
     # ------------------------------------------------------------------
@@ -155,12 +155,12 @@ class BitbucketClient(BaseClient):
 
     def list_repos(self, project_key: str, *, limit: int = 25) -> list[Repository]:
         """GET /rest/api/1.0/projects/{projectKey}/repos"""
-        items = self._get_paged(f"/projects/{project_key}/repos", limit=limit)
+        items = self._get_paged(f"/projects/{path_segment(project_key)}/repos", limit=limit)
         return [Repository.model_validate(i) for i in items]
 
     def get_repo(self, project_key: str, slug: str) -> Repository:
         """GET /rest/api/1.0/projects/{projectKey}/repos/{repoSlug}"""
-        data = self.get(f"{self.API}/projects/{project_key}/repos/{slug}").json()
+        data = self.get(f"{self.API}/projects/{path_segment(project_key)}/repos/{path_segment(slug)}").json()
         return Repository.model_validate(data)
 
     # ------------------------------------------------------------------
@@ -168,7 +168,7 @@ class BitbucketClient(BaseClient):
     # ------------------------------------------------------------------
 
     def _pr_path(self, project: str, repo: str) -> str:
-        return f"/projects/{project}/repos/{repo}/pull-requests"
+        return f"/projects/{path_segment(project)}/repos/{path_segment(repo)}/pull-requests"
 
     def list_pull_requests(
         self,
@@ -187,7 +187,7 @@ class BitbucketClient(BaseClient):
 
     def get_pull_request(self, project: str, repo: str, pr_id: int) -> PullRequest:
         """GET .../pull-requests/{id}"""
-        data = self.get(f"{self.API}{self._pr_path(project, repo)}/{pr_id}").json()
+        data = self.get(f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}").json()
         return PullRequest.model_validate(data)
 
     def get_pull_request_diff(
@@ -200,9 +200,9 @@ class BitbucketClient(BaseClient):
         context_lines: int | None = None,
     ) -> str:
         """GET .../pull-requests/{id}/diff — returns raw unified diff text."""
-        url = f"{self.API}{self._pr_path(project, repo)}/{pr_id}/diff"
+        url = f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/diff"
         if path:
-            url = f"{url}/{path}"
+            url = f"{url}/{path_segments(path)}"
         params: dict[str, Any] = {}
         if context_lines is not None:
             params["contextLines"] = context_lines
@@ -228,7 +228,7 @@ class BitbucketClient(BaseClient):
             return None
 
         items = self._get_paged(
-            f"{self._pr_path(project, repo)}/{pr_id}/activities",
+            f"{self._pr_path(project, repo)}/{path_segment(pr_id)}/activities",
             limit=limit,
             transform=_pick_comment,
         )
@@ -237,7 +237,7 @@ class BitbucketClient(BaseClient):
     def list_pull_request_commits(self, project: str, repo: str, pr_id: int, *, limit: int = 25) -> list[Commit]:
         """GET .../pull-requests/{id}/commits"""
         items = self._get_paged(
-            f"{self._pr_path(project, repo)}/{pr_id}/commits",
+            f"{self._pr_path(project, repo)}/{path_segment(pr_id)}/commits",
             limit=limit,
         )
         return [Commit.model_validate(i) for i in items]
@@ -247,7 +247,7 @@ class BitbucketClient(BaseClient):
     ) -> list[PullRequestActivity]:
         """GET .../pull-requests/{id}/activities"""
         items = self._get_paged(
-            f"{self._pr_path(project, repo)}/{pr_id}/activities",
+            f"{self._pr_path(project, repo)}/{path_segment(pr_id)}/activities",
             limit=limit,
         )
         return [PullRequestActivity.model_validate(i) for i in items]
@@ -268,7 +268,9 @@ class BitbucketClient(BaseClient):
         params: dict[str, Any] = {}
         if filter_text:
             params["filterText"] = filter_text
-        items = self._get_paged(f"/projects/{project}/repos/{repo}/branches", params=params, limit=limit)
+        items = self._get_paged(
+            f"/projects/{path_segment(project)}/repos/{path_segment(repo)}/branches", params=params, limit=limit
+        )
         return [Branch.model_validate(i) for i in items]
 
     # ------------------------------------------------------------------
@@ -280,7 +282,10 @@ class BitbucketClient(BaseClient):
         params: dict[str, Any] = {}
         if at:
             params["at"] = at
-        resp = self.get(f"{self.API}/projects/{project}/repos/{repo}/raw/{path}", params=params)
+        resp = self.get(
+            f"{self.API}/projects/{path_segment(project)}/repos/{path_segment(repo)}/raw/{path_segments(path)}",
+            params=params,
+        )
         content_type = resp.headers.get("content-type", "")
         binary_types = ("application/octet-stream", "image/", "video/", "audio/", "application/zip", "application/gzip")
         if any(bt in content_type for bt in binary_types):
@@ -341,7 +346,7 @@ class BitbucketClient(BaseClient):
             payload["description"] = description
         if reviewers is not None:
             payload["reviewers"] = [{"user": {"name": r}} for r in reviewers]
-        data = self.put(f"{self.API}{self._pr_path(project, repo)}/{pr_id}", json=payload).json()
+        data = self.put(f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}", json=payload).json()
         return PullRequest.model_validate(data)
 
     def merge_pull_request(
@@ -362,7 +367,7 @@ class BitbucketClient(BaseClient):
             body = {"strategyId": strategy}
         data = self.request(
             "POST",
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/merge",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/merge",
             params=query,
             json=body,
         ).json()
@@ -380,25 +385,25 @@ class BitbucketClient(BaseClient):
         if version is None:
             version = self.get_pull_request(project, repo, pr_id).version
         data = self.post(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/decline",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/decline",
             json={"version": version},
         ).json()
         return PullRequest.model_validate(data)
 
     def approve_pull_request(self, project: str, repo: str, pr_id: int) -> PullRequestParticipant:
         """POST .../pull-requests/{id}/approve"""
-        data = self.post(f"{self.API}{self._pr_path(project, repo)}/{pr_id}/approve").json()
+        data = self.post(f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/approve").json()
         return PullRequestParticipant.model_validate(data)
 
     def unapprove_pull_request(self, project: str, repo: str, pr_id: int) -> None:
         """DELETE .../pull-requests/{id}/approve"""
-        self.delete(f"{self.API}{self._pr_path(project, repo)}/{pr_id}/approve")
+        self.delete(f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/approve")
 
     def needs_work_pull_request(self, project: str, repo: str, pr_id: int) -> None:
         """PUT reviewer status to NEEDS_WORK for the current user."""
         slug = self._get_current_user_slug()
         self.put(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/participants/{slug}",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/participants/{path_segment(slug)}",
             json={"status": "NEEDS_WORK"},
         )
 
@@ -414,7 +419,7 @@ class BitbucketClient(BaseClient):
         if version is None:
             version = self.get_pull_request(project, repo, pr_id).version
         data = self.post(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/reopen",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/reopen",
             json={"version": version},
         ).json()
         return PullRequest.model_validate(data)
@@ -437,7 +442,7 @@ class BitbucketClient(BaseClient):
         if anchor:
             payload["anchor"] = anchor
         data = self.post(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments",
             json=payload,
         ).json()
         return PullRequestComment.model_validate(data)
@@ -457,7 +462,7 @@ class BitbucketClient(BaseClient):
             "parent": {"id": comment_id},
         }
         data = self.post(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments",
             json=payload,
         ).json()
         return PullRequestComment.model_validate(data)
@@ -469,7 +474,7 @@ class BitbucketClient(BaseClient):
     def _get_comment(self, project: str, repo: str, pr_id: int, comment_id: int) -> dict[str, Any]:
         """Fetch a single comment (for version/text auto-fetch)."""
         data: dict[str, Any] = self.get(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments/{comment_id}"
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments/{path_segment(comment_id)}"
         ).json()
         return data
 
@@ -489,7 +494,7 @@ class BitbucketClient(BaseClient):
             version = current.get("version", 0)
         payload: dict[str, Any] = {"text": text, "version": version}
         data = self.put(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments/{comment_id}",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments/{path_segment(comment_id)}",
             json=payload,
         ).json()
         return PullRequestComment.model_validate(data)
@@ -508,7 +513,7 @@ class BitbucketClient(BaseClient):
             current = self._get_comment(project, repo, pr_id, comment_id)
             version = current.get("version", 0)
         self.delete(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments/{comment_id}",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments/{path_segment(comment_id)}",
             params={"version": version},
         )
 
@@ -531,7 +536,7 @@ class BitbucketClient(BaseClient):
             "state": "RESOLVED",
         }
         data = self.put(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments/{comment_id}",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments/{path_segment(comment_id)}",
             json=payload,
         ).json()
         return PullRequestComment.model_validate(data)
@@ -555,7 +560,7 @@ class BitbucketClient(BaseClient):
             "state": "OPEN",
         }
         data = self.put(
-            f"{self.API}{self._pr_path(project, repo)}/{pr_id}/comments/{comment_id}",
+            f"{self.API}{self._pr_path(project, repo)}/{path_segment(pr_id)}/comments/{path_segment(comment_id)}",
             json=payload,
         ).json()
         return PullRequestComment.model_validate(data)
@@ -567,7 +572,7 @@ class BitbucketClient(BaseClient):
     def get_pull_request_diffstat(self, project: str, repo: str, pr_id: int, *, limit: int = 100) -> list[DiffStat]:
         """GET .../pull-requests/{id}/changes — file-level change stats."""
         items = self._get_paged(
-            f"{self._pr_path(project, repo)}/{pr_id}/changes",
+            f"{self._pr_path(project, repo)}/{path_segment(pr_id)}/changes",
             limit=limit,
         )
         return [DiffStat.model_validate(i) for i in items]
@@ -588,7 +593,7 @@ class BitbucketClient(BaseClient):
                     "Bitbucket build-status pagination exceeded the safe page limit",
                     context={"reason": "pagination_page_limit", "max_pages": DEFAULT_MAX_PAGINATION_PAGES},
                 )
-            resp = self.get(f"/rest/build-status/1.0/commits/{commit_hash}", params=params)
+            resp = self.get(f"/rest/build-status/1.0/commits/{path_segment(commit_hash)}", params=params)
             page_count += 1
             data = resp.json()
             items.extend(data.get("values", []))
@@ -640,14 +645,14 @@ class BitbucketClient(BaseClient):
     def list_tasks(self, project: str, repo: str, pr_id: int, *, limit: int = 25) -> list[Task]:
         """GET .../pull-requests/{id}/tasks"""
         items = self._get_paged(
-            f"{self._pr_path(project, repo)}/{pr_id}/tasks",
+            f"{self._pr_path(project, repo)}/{path_segment(pr_id)}/tasks",
             limit=limit,
         )
         return [Task.model_validate(i) for i in items]
 
     def get_task(self, task_id: int) -> Task:
         """GET /rest/api/1.0/tasks/{id}"""
-        data = self.get(f"{self.API}/tasks/{task_id}").json()
+        data = self.get(f"{self.API}/tasks/{path_segment(task_id)}").json()
         return Task.model_validate(data)
 
     def create_task(
@@ -671,9 +676,9 @@ class BitbucketClient(BaseClient):
             payload["state"] = state.upper()
         if text:
             payload["text"] = text
-        data = self.put(f"{self.API}/tasks/{task_id}", json=payload).json()
+        data = self.put(f"{self.API}/tasks/{path_segment(task_id)}", json=payload).json()
         return Task.model_validate(data)
 
     def delete_task(self, task_id: int) -> None:
         """DELETE /rest/api/1.0/tasks/{id}"""
-        self.delete(f"{self.API}/tasks/{task_id}")
+        self.delete(f"{self.API}/tasks/{path_segment(task_id)}")

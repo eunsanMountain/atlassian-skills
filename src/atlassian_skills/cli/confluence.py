@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 import typer
 from cfxmark.presentation import extract_presentation
 
-from atlassian_skills.confluence.client import ConfluenceClient
+from atlassian_skills.confluence.client import ConfluenceClient, content_id_segment
 from atlassian_skills.confluence.diagnostics import headline_for
 from atlassian_skills.confluence.migration_preflight import describe_migration_code
 from atlassian_skills.confluence.page_copy import copy_page as copy_confluence_page
@@ -1446,7 +1446,11 @@ def page_delete(
         client = _make_client(ctx.obj)
 
         if dry_run:
-            typer.echo(format_dry_run("DELETE", f"{client.base_url}/rest/api/content/{page_id}", fmt=fmt.value))
+            typer.echo(
+                format_dry_run(
+                    "DELETE", client.url_for(f"/rest/api/content/{content_id_segment(page_id)}"), fmt=fmt.value
+                )
+            )
             return
 
         client.delete_page(page_id)

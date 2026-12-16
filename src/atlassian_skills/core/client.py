@@ -8,7 +8,7 @@ import ssl
 import sys
 import time
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -88,6 +88,43 @@ MAX_VERBOSE_JSON_KEYS = 30
 # Guard on the *actual* body size, never on Content-Length: a chunked response
 # has no such header and a lying one would let a 100MB body through.
 MAX_VERBOSE_JSON_BYTES = 256 * 1024
+
+
+def path_segment(value: str | int) -> str:
+    """Encode one caller-supplied value as a single URL path segment.
+
+    Every reserved character is escaped, `/` included, so the value can neither
+    leave the endpoint it is placed in nor add a query or fragment. An empty value
+    would drop the segment and address the parent resource, so it is refused.
+    """
+    text = str(value)
+    if not text:
+        raise ValidationError("An identifier in the request path is empty", context={"reason": "empty_path_segment"})
+    return quote(text, safe="")
+
+
+def numeric_path_segment(value: str | int, label: str, *, prefix: str = "") -> str:
+    """Return an id the API defines as a number, refusing anything else.
+
+    `prefix` admits one literal prefix before the digits (Confluence attachment
+    ids are returned as `att<digits>`).
+    """
+    text = str(value)
+    digits = text[len(prefix) :] if prefix and text.startswith(prefix) else text
+    if not (digits.isascii() and digits.isdigit()):
+        raise ValidationError(f"{label} must be a number", context={"reason": "non_numeric_id"})
+    return text
+
+
+def path_segments(value: str) -> str:
+    """Encode a caller-supplied `/`-separated path, such as a file inside a repository.
+
+    Each part is encoded on its own and the separators are kept. `.` and `..` parts
+    are refused by `BaseClient.request` like any other dot segment.
+    """
+    if not value:
+        raise ValidationError("A path in the request is empty", context={"reason": "empty_path_segment"})
+    return "/".join(quote(part, safe="") for part in value.split("/"))
 
 
 def _effective_port(url: httpx.URL) -> int | None:
@@ -240,27 +277,27 @@ class BaseClient:
     def _elapsed_ms(started: float) -> int:
         return int((time.monotonic() - started) * 1000)
 
-    def request(
-        self,
-        method: str,
-        path: str,
-        *,
-        params: dict[str, Any] | None = None,
-        json: Any = None,
-        data: Any = None,
-        files: Any = None,
-        headers: dict[str, str] | None = None,
-        max_response_bytes: int | None = None,
-        retryable: bool | None = None,
-    ) -> httpx.Response:
-        """Send one request with bounded retries.
+    def url_for(self, path: str, *, server_link: bool = False) -> str:
+        """Return the URL `request` sends for `path`, or refuse the path.
 
-        ``retryable=None`` (the default) retries GET/HEAD/OPTIONS on 429 and 5xx and
-        every other method on 429 only. ``True`` retries any method on both;
-        ``False`` never retries.
+        A `.` or `..` segment is refused in every path: clients normalise it away
+        before sending, so it would address a different endpoint than the one
+        written. A path the caller built must carry no raw `?` or `#` either (query
+        values go through ``params=``); a link the server returned
+        (``server_link=True``) may carry its own query string. `--dry-run` prints
+        this URL, so it shows what would be sent.
         """
-        if max_response_bytes is not None and max_response_bytes < 1:
-            raise ValueError("max_response_bytes must be at least 1")
+        if not server_link and ("?" in path or "#" in path):
+            raise ValidationError(
+                "Request path contains a raw '?' or '#'",
+                context={"reason": "query_in_request_path"},
+            )
+        raw_path = path.split("#", 1)[0].split("?", 1)[0]
+        if any(unquote(part) in {".", ".."} for part in raw_path.split("/")):
+            raise ValidationError(
+                "Request path contains a '.' or '..' segment",
+                context={"reason": "dot_segment_in_request_path"},
+            )
         try:
             candidate = httpx.URL(path)
         except (httpx.InvalidURL, ValueError) as error:
@@ -275,9 +312,36 @@ class BaseClient:
                     "Absolute request URL must match the configured Atlassian origin",
                     context={"reason": "unsafe_absolute_url"},
                 )
-            url = path
-        else:
-            url = f"{self.base_url}/{path.lstrip('/')}"
+            return path
+        return f"{self.base_url}/{path.lstrip('/')}"
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        data: Any = None,
+        files: Any = None,
+        headers: dict[str, str] | None = None,
+        max_response_bytes: int | None = None,
+        retryable: bool | None = None,
+        server_link: bool = False,
+    ) -> httpx.Response:
+        """Send one request with bounded retries.
+
+        ``retryable=None`` (the default) retries GET/HEAD/OPTIONS on 429 and 5xx and
+        every other method on 429 only. ``True`` retries any method on both;
+        ``False`` never retries.
+
+        ``path`` is checked by `url_for`; ``server_link=True`` marks a link the
+        server returned (``_links.next``, a download link), which may carry its own
+        query string.
+        """
+        if max_response_bytes is not None and max_response_bytes < 1:
+            raise ValueError("max_response_bytes must be at least 1")
+        url = self.url_for(path, server_link=server_link)
         merged_headers = {**self.credential.to_header(), **(headers or {})}
         if retryable is None:
             retry_statuses = _RETRY_STATUSES if method.upper() in _RETRY_ON_SERVER_ERROR_METHODS else frozenset({429})
@@ -456,8 +520,9 @@ class BaseClient:
         *,
         params: dict[str, Any] | None = None,
         max_response_bytes: int | None = None,
+        server_link: bool = False,
     ) -> httpx.Response:
-        return self.request("GET", path, params=params, max_response_bytes=max_response_bytes)
+        return self.request("GET", path, params=params, max_response_bytes=max_response_bytes, server_link=server_link)
 
     def post(
         self,
@@ -481,9 +546,12 @@ class BaseClient:
         200 with the HTML login form, which would otherwise be saved under the
         attachment's name. ``media_type`` is the attachment's declared type, when
         known; an HTML response for a non-HTML attachment is treated as that case.
+        ``path`` is the download link the server returned, query string included.
         """
         response = self.get(
-            contained_server_path(self.base_url, path), max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES
+            contained_server_path(self.base_url, path),
+            max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES,
+            server_link=True,
         )
         if _is_login_page(response, media_type):
             raise AuthError(
@@ -531,7 +599,9 @@ class BaseClient:
 
         def fetch(next_url: str | None) -> dict[str, Any]:
             url = contained_server_path(self.base_url, next_url) if next_url else path
-            result: dict[str, Any] = self.get(url, params=base_params if not next_url else None).json()
+            result: dict[str, Any] = self.get(
+                url, params=base_params if not next_url else None, server_link=bool(next_url)
+            ).json()
             return result
 
         pages = paginate_links(fetch, limit=limit)
