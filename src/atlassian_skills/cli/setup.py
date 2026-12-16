@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -236,6 +235,33 @@ def _get_claude_md_path() -> Path:
 # ---------------------------------------------------------------------------
 
 
+def _write_unless_linked(path: Path, content: bytes) -> bool:
+    """Publish bytes at `path`, or return False when a link or non-file sits there.
+
+    A setup target that is a symbolic link is reported, not followed: writing
+    through it would change whatever file the link names.
+    """
+    from atlassian_skills.core.attachment_io import atomic_write_bytes
+    from atlassian_skills.core.errors import ValidationError
+
+    try:
+        atomic_write_bytes(path, content)
+    except ValidationError as exc:
+        if (exc.context or {}).get("reason") != "unsafe_attachment_destination":
+            raise
+        return False
+    return True
+
+
+def _write_text_unless_linked(path: Path, text: str) -> bool:
+    """`_write_unless_linked` with the newline translation `write_text` would apply."""
+    return _write_unless_linked(path, text.replace("\n", os.linesep).encode("utf-8"))
+
+
+def _skipped_link(path: Path) -> str:
+    return f"  {path}: skipped (a link or not an ordinary file; not followed, update it by hand)"
+
+
 def _install(source: Path, target: Path) -> str:
     """Copy source to target. Backup existing. Return status message.
 
@@ -252,11 +278,13 @@ def _install(source: Path, target: Path) -> str:
         except OSError:
             pass
         backup = target.with_suffix(target.suffix + ".bak")
-        shutil.copy2(target, backup)
-        target.write_bytes(new_content)
+        if target.is_symlink() or not _write_unless_linked(backup, target.read_bytes()):
+            return _skipped_link(target if target.is_symlink() else backup)
+        if not _write_unless_linked(target, new_content):
+            return _skipped_link(target)
         return f"  {target}: updated (backup: {backup})"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(new_content)
+    if not _write_unless_linked(target, new_content):
+        return _skipped_link(target)
     return f"  {target}: installed"
 
 
@@ -272,8 +300,8 @@ def _install_tree(source_dir: Path, target_dir: Path) -> list[str]:
 def _inject_marked_block(*, path: Path, start_marker: str, end_marker: str, block: str, label: str) -> str:
     """Inject or replace a marked block in a text file."""
     if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(block + "\n", encoding="utf-8")
+        if not _write_text_unless_linked(path, block + "\n"):
+            return _skipped_link(path)
         return f"  {path}: created with {label}"
 
     content = path.read_text(encoding="utf-8")
@@ -283,13 +311,15 @@ def _inject_marked_block(*, path: Path, start_marker: str, end_marker: str, bloc
     )
     if pattern.search(content):
         new_content = pattern.sub(block, content)
-        path.write_text(new_content, encoding="utf-8")
+        if not _write_text_unless_linked(path, new_content):
+            return _skipped_link(path)
         return f"  {path}: {label} updated"
 
     separator = (
         "\n\n" if content and not content.endswith("\n\n") else ("\n" if content and not content.endswith("\n") else "")
     )
-    path.write_text(content + separator + block + "\n", encoding="utf-8")
+    if not _write_text_unless_linked(path, content + separator + block + "\n"):
+        return _skipped_link(path)
     return f"  {path}: {label} appended"
 
 

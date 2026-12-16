@@ -79,6 +79,60 @@ class TestInstall:
         assert target.with_suffix(".md.bak").read_bytes() == b"line-one\r\nline-two\r\n"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="symlink creation needs POSIX privileges")
+class TestSetupDoesNotFollowLinks:
+    """A link at a setup target is reported and left alone, never written through."""
+
+    def _victim(self, tmp_path: Path) -> Path:
+        victim = tmp_path / "outside" / "victim.md"
+        victim.parent.mkdir()
+        victim.write_bytes(b"keep-me")
+        return victim
+
+    def test_install_reports_a_symlinked_target(self, tmp_path: Path) -> None:
+        victim = self._victim(tmp_path)
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / "target.md"
+        target.symlink_to(victim)
+
+        msg = _install(source, target)
+
+        assert "skipped" in msg
+        assert victim.read_bytes() == b"keep-me"
+        assert target.is_symlink()
+
+    def test_install_does_not_write_the_backup_through_a_link(self, tmp_path: Path) -> None:
+        victim = self._victim(tmp_path)
+        source = tmp_path / "source.md"
+        source.write_text("# New content", encoding="utf-8")
+        target = tmp_path / "target.md"
+        target.write_text("# Old content", encoding="utf-8")
+        backup = target.with_suffix(target.suffix + ".bak")
+        backup.symlink_to(victim)
+
+        msg = _install(source, target)
+
+        assert "skipped" in msg
+        assert victim.read_bytes() == b"keep-me"
+        assert target.read_text(encoding="utf-8") == "# Old content"
+
+    def test_block_injection_reports_a_symlinked_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import atlassian_skills.cli.setup as setup_mod
+
+        victim = self._victim(tmp_path)
+        claude_md = tmp_path / ".claude" / "CLAUDE.md"
+        claude_md.parent.mkdir()
+        claude_md.symlink_to(victim)
+        monkeypatch.setattr(setup_mod, "_get_claude_md_path", lambda: claude_md)
+
+        msg = _inject_claude_md_block()
+
+        assert "skipped" in msg
+        assert victim.read_bytes() == b"keep-me"
+        assert claude_md.is_symlink()
+
+
 class TestInjectClaudeMdBlock:
     def test_creates_claude_md_if_missing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import atlassian_skills.cli.setup as setup_mod

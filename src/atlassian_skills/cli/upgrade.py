@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -67,24 +67,44 @@ def _run_checked(command: list[str], *, step_name: str, tls_hint: bool = False) 
         raise typer.Exit(result.returncode or 1)
 
 
-def _require_executable(name: str) -> str:
-    path = shutil.which(name)
+def _install_dirs() -> list[Path]:
+    """Where this install keeps its executables: the interpreter's and the launcher's.
+
+    Not resolved: a uv tool launcher is a symlink into the tool venv, and the
+    directory that holds `uv` is the one holding the link.
+    """
+    dirs = [Path(sys.executable).absolute().parent]
+    launcher = Path(sys.argv[0]).expanduser() if sys.argv and sys.argv[0] else None
+    if launcher is not None and launcher.parent != Path():
+        dirs.append(launcher.absolute().parent)
+    return list(dict.fromkeys(dirs))
+
+
+def _find_installer(name: str) -> str | None:
+    """`name` from this install's own directories, never from elsewhere on PATH.
+
+    Checked by hand rather than with `shutil.which(path=...)`, which on Windows also
+    searches the current directory.
+    """
+    suffixes = (".exe", "") if sys.platform == "win32" else ("",)
+    for directory in _install_dirs():
+        for suffix in suffixes:
+            candidate = directory / f"{name}{suffix}"
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+def _require_installer(name: str, command: str) -> str:
+    path = _find_installer(name)
     if path:
         return path
-    typer.echo(f"Required executable `{name}` was not found on PATH.", err=True)
-    raise typer.Exit(1)
-
-
-def _resolve_atls_executable() -> str:
-    path = shutil.which("atls")
-    if path:
-        return path
-
-    current = Path(sys.argv[0]).expanduser()
-    if current.exists():
-        return str(current)
-
-    typer.echo("Could not locate the refreshed `atls` executable after upgrading.", err=True)
+    searched = ", ".join(str(directory) for directory in _install_dirs())
+    typer.echo(
+        f"`{name}` was not found beside this atls install ({searched}). "
+        f"Run `{command}` yourself, then `atls setup --skills-only`.",
+        err=True,
+    )
     raise typer.Exit(1)
 
 
@@ -99,7 +119,7 @@ def upgrade(
     method = _detect_install_method()
 
     if method == "uv":
-        uv = _require_executable("uv")
+        uv = _require_installer("uv", f"uv tool upgrade {PACKAGE_NAME}")
         # --system-certs is opt-in on purpose: appending it unconditionally would
         # break every user whose uv predates the flag, to fix a minority's TLS.
         command = [uv, "tool", "upgrade", PACKAGE_NAME]
@@ -110,13 +130,13 @@ def upgrade(
     elif method == "pipx":
         if system_certs:
             typer.echo("Note: --system-certs only applies to uv installs; set SSL_CERT_FILE for pipx/pip instead.")
-        pipx = shutil.which("pipx")
+        pipx = _find_installer("pipx")
         if pipx:
             typer.echo(f"Upgrading `{PACKAGE_NAME}` with `pipx upgrade` (detected pipx install)...")
             _run_checked([pipx, "upgrade", PACKAGE_NAME], step_name="pipx upgrade", tls_hint=True)
         else:
             typer.echo(
-                "Detected a pipx install but `pipx` is not on PATH — falling back to "
+                "Detected a pipx install but `pipx` is not beside it — falling back to "
                 "`pip install --upgrade` inside the pipx venv.",
             )
             _run_checked(
@@ -136,14 +156,12 @@ def upgrade(
             tls_hint=True,
         )
 
-    atls = _resolve_atls_executable()
     typer.echo("Refreshing Claude/Codex skill assets with `atls setup --skills-only`...")
-    # Subprocess invocation runs the NEW atls binary so it sees the updated `_assets/`.
-    # On Windows, pip can fail to replace `atls.exe` while it's running — the package
-    # files update but the .exe stays at the old version. We hint at that failure mode
-    # if the refresh step rejects --skills-only (a flag only the new binary knows).
+    # This interpreter, not an `atls` found on PATH: the upgraded package lives in its
+    # site-packages, so `-m` loads the new `_assets/` even where a running `atls.exe`
+    # could not be replaced.
     result = subprocess.run(
-        [atls, "setup", "--skills-only"],
+        [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--skills-only"],
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -152,13 +170,5 @@ def upgrade(
     )
     _echo_process_output(result)
     if result.returncode != 0:
-        if sys.platform == "win32" and "no such option" in (result.stderr or "").lower():
-            typer.echo(
-                "\nIt looks like the `atls.exe` on your PATH is still the OLD version.\n"
-                "  This usually means pip couldn't replace the running binary on Windows.\n"
-                "  Open a NEW terminal and run `atls setup --skills-only` once to finish "
-                "the upgrade.",
-                err=True,
-            )
         typer.echo(f"atls setup --skills-only failed with exit code {result.returncode}.", err=True)
         raise typer.Exit(result.returncode or 1)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -88,11 +89,8 @@ class TestUpgradeUv:
 
         commands: list[list[str]] = []
 
-        def fake_which(name: str) -> str | None:
-            return {
-                "uv": "/usr/bin/uv",
-                "atls": "/usr/local/bin/atls",
-            }.get(name)
+        def fake_find(name: str) -> str | None:
+            return {"uv": "/usr/bin/uv"}.get(name)
 
         captured_kwargs: list[dict[str, object]] = []
 
@@ -107,7 +105,7 @@ class TestUpgradeUv:
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
+        monkeypatch.setattr(upgrade_mod, "_find_installer", fake_find)
         monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
 
         result = runner.invoke(app, ["upgrade"])
@@ -115,51 +113,22 @@ class TestUpgradeUv:
         assert result.exit_code == 0
         assert commands == [
             ["/usr/bin/uv", "tool", "upgrade", "atlassian-skills"],
-            ["/usr/local/bin/atls", "setup", "--skills-only"],
+            [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--skills-only"],
         ]
         assert len(captured_kwargs) == 2  # upgrade + setup --skills-only
         assert "detected uv install" in result.output
         assert "Refreshing Claude/Codex skill assets with `atls setup --skills-only`..." in result.output
 
-    def test_uv_path_falls_back_to_current_executable_for_setup(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import atlassian_skills.cli.upgrade as upgrade_mod
-
-        current_atls = tmp_path / "atls"
-        current_atls.write_text("#!/bin/sh\n", encoding="utf-8")
-
-        commands: list[list[str]] = []
-
-        def fake_which(name: str) -> str | None:
-            if name == "uv":
-                return "/usr/bin/uv"
-            return None
-
-        def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-            commands.append(command)
-            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-
-        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
-        monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
-        monkeypatch.setattr(sys, "argv", [str(current_atls)])
-
-        result = runner.invoke(app, ["upgrade"])
-
-        assert result.exit_code == 0
-        assert commands[-1] == [str(current_atls), "setup", "--skills-only"]
-
     def test_uv_path_fails_when_uv_is_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import atlassian_skills.cli.upgrade as upgrade_mod
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(upgrade_mod, "_find_installer", lambda _name: None)
 
         result = runner.invoke(app, ["upgrade"])
 
         assert result.exit_code == 1
-        assert "Required executable `uv` was not found on PATH." in result.output
+        assert "`uv` was not found beside this atls install" in result.output
 
 
 class TestUpgradePip:
@@ -168,15 +137,11 @@ class TestUpgradePip:
 
         commands: list[list[str]] = []
 
-        def fake_which(name: str) -> str | None:
-            return {"atls": "/usr/local/bin/atls"}.get(name)
-
         def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             commands.append(command)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pip")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
         monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
         monkeypatch.setattr(sys, "executable", "/usr/bin/python3")
 
@@ -185,7 +150,7 @@ class TestUpgradePip:
         assert result.exit_code == 0
         assert commands == [
             ["/usr/bin/python3", "-m", "pip", "install", "--upgrade", "atlassian-skills"],
-            ["/usr/local/bin/atls", "setup", "--skills-only"],
+            ["/usr/bin/python3", "-m", "atlassian_skills.cli.main", "setup", "--skills-only"],
         ]
         assert "detected pip install" in result.output
         assert "uv tool install atlassian-skills" in result.output  # hint shown
@@ -195,15 +160,15 @@ class TestUpgradePip:
 
         which_calls: list[str] = []
 
-        def fake_which(name: str) -> str | None:
+        def fake_find(name: str) -> str | None:
             which_calls.append(name)
-            return {"atls": "/usr/local/bin/atls"}.get(name)  # no uv entry
+            return None
 
         def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pip")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
+        monkeypatch.setattr(upgrade_mod, "_find_installer", fake_find)
         monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
 
         result = runner.invoke(app, ["upgrade"])
@@ -218,18 +183,15 @@ class TestUpgradePipx:
 
         commands: list[list[str]] = []
 
-        def fake_which(name: str) -> str | None:
-            return {
-                "pipx": "/usr/local/bin/pipx",
-                "atls": "/usr/local/bin/atls",
-            }.get(name)
+        def fake_find(name: str) -> str | None:
+            return {"pipx": "/usr/local/bin/pipx"}.get(name)
 
         def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             commands.append(command)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pipx")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
+        monkeypatch.setattr(upgrade_mod, "_find_installer", fake_find)
         monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
 
         result = runner.invoke(app, ["upgrade"])
@@ -237,7 +199,7 @@ class TestUpgradePipx:
         assert result.exit_code == 0
         assert commands == [
             ["/usr/local/bin/pipx", "upgrade", "atlassian-skills"],
-            ["/usr/local/bin/atls", "setup", "--skills-only"],
+            [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--skills-only"],
         ]
         assert "detected pipx install" in result.output
 
@@ -246,15 +208,12 @@ class TestUpgradePipx:
 
         commands: list[list[str]] = []
 
-        def fake_which(name: str) -> str | None:
-            return {"atls": "/usr/local/bin/atls"}.get(name)  # pipx absent
-
         def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             commands.append(command)
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pipx")
-        monkeypatch.setattr(upgrade_mod.shutil, "which", fake_which)
+        monkeypatch.setattr(upgrade_mod, "_find_installer", lambda _name: None)  # pipx absent
         monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
         monkeypatch.setattr(sys, "executable", "/home/user/.local/pipx/venvs/atlassian-skills/bin/python")
 
@@ -269,7 +228,7 @@ class TestUpgradePipx:
             "--upgrade",
             "atlassian-skills",
         ]
-        assert "pipx` is not on PATH" in result.output
+        assert "pipx` is not beside it" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -288,8 +247,7 @@ class TestUpgradeSystemCerts:
             return subprocess.CompletedProcess(command, 0, "", "")
 
         monkeypatch.setattr("atlassian_skills.cli.upgrade._detect_install_method", lambda: "uv")
-        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_executable", lambda name: "/usr/bin/uv")
-        monkeypatch.setattr("atlassian_skills.cli.upgrade._resolve_atls_executable", lambda: "/usr/bin/atls")
+        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_installer", lambda name, command: "/usr/bin/uv")
         monkeypatch.setattr(subprocess, "run", fake_run)
 
         CliRunner().invoke(app, ["upgrade"])
@@ -303,8 +261,7 @@ class TestUpgradeSystemCerts:
             return subprocess.CompletedProcess(command, 0, "", "")
 
         monkeypatch.setattr("atlassian_skills.cli.upgrade._detect_install_method", lambda: "uv")
-        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_executable", lambda name: "/usr/bin/uv")
-        monkeypatch.setattr("atlassian_skills.cli.upgrade._resolve_atls_executable", lambda: "/usr/bin/atls")
+        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_installer", lambda name, command: "/usr/bin/uv")
         monkeypatch.setattr(subprocess, "run", fake_run)
 
         CliRunner().invoke(app, ["upgrade", "--system-certs"])
@@ -315,10 +272,115 @@ class TestUpgradeSystemCerts:
             return subprocess.CompletedProcess(command, 1, "", "SSL: CERTIFICATE_VERIFY_FAILED")
 
         monkeypatch.setattr("atlassian_skills.cli.upgrade._detect_install_method", lambda: "uv")
-        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_executable", lambda name: "/usr/bin/uv")
+        monkeypatch.setattr("atlassian_skills.cli.upgrade._require_installer", lambda name, command: "/usr/bin/uv")
         monkeypatch.setattr(subprocess, "run", fake_run)
 
         result = CliRunner().invoke(app, ["upgrade"])
         assert result.exit_code != 0
         assert "--system-certs" in result.output
         assert "SSL_CERT_FILE" in result.output
+
+
+# ---------------------------------------------------------------------------
+# What runs: the installers beside this install, and this interpreter's atls
+# ---------------------------------------------------------------------------
+
+
+def _executable(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+class TestUpgradeResolution:
+    def _layout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A launcher directory and a venv, neither holding anything until a test adds it."""
+        launcher_dir = tmp_path / "bin"
+        launcher = _executable(launcher_dir / "atls")
+        venv_python = _executable(tmp_path / "venv" / "bin" / "python")
+        monkeypatch.setattr(sys, "argv", [str(launcher)])
+        monkeypatch.setattr(sys, "executable", str(venv_python))
+        return launcher_dir
+
+    def _record(self, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        commands: list[list[str]] = []
+
+        def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(upgrade_mod.subprocess, "run", fake_run)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: f"/elsewhere/on/path/{name}")
+        return commands
+
+    def test_the_refresh_runs_this_interpreter_not_the_atls_on_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        self._layout(tmp_path, monkeypatch)
+        commands = self._record(monkeypatch)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pip")
+
+        result = runner.invoke(app, ["upgrade"])
+
+        assert result.exit_code == 0
+        assert commands[-1] == [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--skills-only"]
+
+    def test_uv_is_taken_from_beside_the_install(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        launcher_dir = self._layout(tmp_path, monkeypatch)
+        uv = _executable(launcher_dir / "uv")
+        commands = self._record(monkeypatch)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
+
+        result = runner.invoke(app, ["upgrade"])
+
+        assert result.exit_code == 0
+        assert commands[0] == [str(uv), "tool", "upgrade", "atlassian-skills"]
+
+    def test_uv_found_only_elsewhere_on_path_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        self._layout(tmp_path, monkeypatch)
+        commands = self._record(monkeypatch)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "uv")
+
+        result = runner.invoke(app, ["upgrade"])
+
+        assert result.exit_code == 1
+        assert commands == []
+        assert "uv tool upgrade atlassian-skills" in result.output
+
+    def test_pipx_found_only_elsewhere_on_path_is_not_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        self._layout(tmp_path, monkeypatch)
+        commands = self._record(monkeypatch)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pipx")
+
+        result = runner.invoke(app, ["upgrade"])
+
+        assert result.exit_code == 0
+        assert commands[0] == [sys.executable, "-m", "pip", "install", "--upgrade", "atlassian-skills"]
+        assert all(not command[0].startswith("/elsewhere") for command in commands)
+
+
+def test_the_refresh_module_is_runnable() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--help"],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--skills-only" in result.stdout

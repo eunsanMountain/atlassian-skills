@@ -152,3 +152,7 @@ def entrypoint() -> None:
         )
         _emit_entrypoint_error(internal)
         raise SystemExit(internal.exit_code) from None
+
+
+if __name__ == "__main__":
+    entrypoint()
