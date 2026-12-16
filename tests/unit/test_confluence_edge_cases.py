@@ -567,6 +567,10 @@ def test_add_comment_success(client: ConfluenceClient) -> None:
     expected = {"id": "700", "type": "comment", "title": "Re: My Page"}
     route = respx.post(f"{BASE_URL}/rest/api/content").mock(return_value=httpx.Response(200, json=expected))
 
+    # The container's content type is read first, so a blog post is named as one.
+    respx.get(f"{BASE_URL}/rest/api/content/100?expand=").mock(
+        return_value=httpx.Response(200, json={"id": "100", "type": "page"})
+    )
     result = client.add_comment("100", "<p>A new comment</p>")
 
     assert result["id"] == "700"

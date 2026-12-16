@@ -74,5 +74,73 @@ def test_other_upload_400_gets_no_upload_batch_hint(cli_env: None, tmp_path: Pat
     assert "upload-batch" not in result.output
 
 
+# ---------------------------------------------------------------------------
+# blog posts keep their content type on update and as a comment container
+# ---------------------------------------------------------------------------
+
+_BLOGPOST = {
+    "id": "500",
+    "type": "blogpost",
+    "title": "Release notes",
+    "status": "current",
+    "space": {"key": "SP", "name": "Space"},
+    "version": {"number": 4},
+    "body": {"storage": {"value": "<p>Old</p>", "representation": "storage"}},
+}
+
+
+@respx.mock
+def test_cli_page_update_of_a_blogpost_sends_type_blogpost(cli_env: None, tmp_path: Path) -> None:
+    body_file = tmp_path / "body.html"
+    body_file.write_text("<p>New</p>")
+    updated = {**_BLOGPOST, "version": {"number": 5}, "body": {"storage": {"value": "<p>New</p>"}}}
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/content/500").mock(
+        side_effect=[httpx.Response(200, json=_BLOGPOST), httpx.Response(200, json=_BLOGPOST)]
+        + [httpx.Response(200, json=updated)] * 3
+    )
+    put = respx.put(f"{BASE_URL}/rest/api/content/500").mock(return_value=httpx.Response(200, json=updated))
+
+    result = runner.invoke(app, ["confluence", "page", "update", "500", "--body-file", str(body_file)])
+
+    assert result.exit_code == 0, result.output
+    assert _json(put)["type"] == "blogpost"
+
+
+@respx.mock
+def test_update_page_without_a_prior_read_still_sends_page(client: ConfluenceClient) -> None:
+    """Control: a caller that never read the content keeps the old default."""
+    put = respx.put(f"{BASE_URL}/rest/api/content/100").mock(return_value=httpx.Response(200, json={"id": "100"}))
+
+    client.update_page("100", "T", "<p>x</p>", 2)
+
+    assert _json(put)["type"] == "page"
+
+
+@respx.mock
+def test_add_comment_on_a_blogpost_names_the_blogpost_container(client: ConfluenceClient) -> None:
+    respx.get(url__regex=rf"{BASE_URL}/rest/api/content/500(\?.*)?$").mock(
+        return_value=httpx.Response(200, json={"id": "500", "type": "blogpost", "title": "Release notes"})
+    )
+    post = respx.post(f"{BASE_URL}/rest/api/content").mock(return_value=httpx.Response(200, json={"id": "9"}))
+
+    client.add_comment("500", "<p>Nice</p>")
+
+    assert _json(post)["container"] == {"id": "500", "type": "blogpost"}
+
+
+@respx.mock
+def test_reply_keeps_the_parent_comment_container_type(client: ConfluenceClient) -> None:
+    respx.get(f"{BASE_URL}/rest/api/content/600?expand=container").mock(
+        return_value=httpx.Response(
+            200, json={"id": "600", "type": "comment", "container": {"id": "500", "type": "blogpost"}}
+        )
+    )
+    post = respx.post(f"{BASE_URL}/rest/api/content").mock(return_value=httpx.Response(200, json={"id": "601"}))
+
+    client.reply_to_comment("600", "<p>Reply</p>")
+
+    assert _json(post)["container"] == {"id": "500", "type": "blogpost"}
+
+
 def _json(route: respx.Route, index: int = 0) -> dict:
     return json.loads(route.calls[index].request.content)

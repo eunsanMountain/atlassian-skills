@@ -73,6 +73,22 @@ class ConfluenceClient(BaseClient):
         verbose: int = 0,
     ) -> None:
         super().__init__(base_url, credential, timeout, verify=verify, verbose=verbose)
+        # Content type (`page`, `blogpost`) of each id this client has read, so a
+        # write to that id names the type the server reported instead of `page`.
+        self._content_types: dict[str, str] = {}
+
+    def _remember_content_type(self, content_id: str, data: Any) -> None:
+        if isinstance(data, dict) and isinstance(data.get("type"), str) and data["type"]:
+            self._content_types[str(content_id)] = data["type"]
+
+    def _content_type(self, content_id: str) -> str:
+        """The content type of `content_id`, read from the server unless already known."""
+        known = self._content_types.get(str(content_id))
+        if known is not None:
+            return known
+        data = self.get(f"/rest/api/content/{content_id_segment(content_id)}", params={"expand": ""}).json()
+        self._remember_content_type(content_id, data)
+        return self._content_types.get(str(content_id), "page")
 
     # ------------------------------------------------------------------
     # Page read
@@ -99,6 +115,7 @@ class ConfluenceClient(BaseClient):
             f"/rest/api/content/{content_id_segment(page_id)}",
             params={"expand": expand},
         ).json()
+        self._remember_content_type(page_id, result)
         return result
 
     def get_page(
@@ -115,6 +132,7 @@ class ConfluenceClient(BaseClient):
             f"/rest/api/content/{content_id_segment(page_id)}",
             params={"expand": expand},
         ).json()
+        self._remember_content_type(page_id, data)
         return Page.model_validate(data)
 
     def get_page_history(
@@ -526,12 +544,16 @@ class ConfluenceClient(BaseClient):
         reason: str | None = None,
         minor_edit: bool = False,
     ) -> dict[str, Any]:
-        """Update an existing Confluence page (optimistic concurrency via version)."""
+        """Update an existing Confluence page (optimistic concurrency via version).
+
+        The content type sent is the one this client last read for `page_id` (a blog
+        post stays a `blogpost`), else `page`.
+        """
         version: dict[str, Any] = {"number": version_number, "minorEdit": minor_edit}
         if reason is not None:
             version["message"] = reason
         payload: dict[str, Any] = {
-            "type": "page",
+            "type": self._content_types.get(str(page_id), "page"),
             "title": title,
             "body": {body_format: {"value": body, "representation": body_format}},
             "version": version,
@@ -567,10 +589,12 @@ class ConfluenceClient(BaseClient):
 
         Uses POST /rest/api/content with a container field — the /child/comment
         sub-resource only accepts GET on Confluence Server/DC (POST returns 405).
+        The container's type (`page` or `blogpost`) is read from the server unless
+        this client already read the content.
         """
         payload: dict[str, Any] = {
             "type": "comment",
-            "container": {"id": page_id, "type": "page"},
+            "container": {"id": page_id, "type": self._content_type(page_id)},
             "body": {body_format: {"value": body, "representation": body_format}},
         }
         return self.post(  # type: ignore[no-any-return]
@@ -590,11 +614,13 @@ class ConfluenceClient(BaseClient):
         a new comment under that page with the parent as an ancestor.
         """
         parent = self.get(f"/rest/api/content/{content_id_segment(comment_id)}", params={"expand": "container"}).json()
-        container_id = parent.get("container", {}).get("id", comment_id)
+        container = parent.get("container", {})
+        container_id = container.get("id", comment_id)
+        container_type = container.get("type") if isinstance(container.get("type"), str) else "page"
 
         payload: dict[str, Any] = {
             "type": "comment",
-            "container": {"id": container_id, "type": "page"},
+            "container": {"id": container_id, "type": container_type},
             "ancestors": [{"id": comment_id}],
             "body": {body_format: {"value": body, "representation": body_format}},
         }
