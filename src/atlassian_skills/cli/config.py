@@ -89,7 +89,7 @@ def config_set(
         typer.echo(
             f"Refusing to set {key!r} from a non-interactive session: it decides where atls connects "
             "or how it obtains a credential.\n"
-            f"  Run this command in an interactive terminal, or edit {config_path()} directly.",
+            "  Run this command yourself in an interactive terminal.",
             err=True,
         )
         raise typer.Exit(1)

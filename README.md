@@ -75,7 +75,7 @@ atls config set profiles.default.jira_url https://your-jira.example.com
 atls config set profiles.default.confluence_url https://your-confluence.example.com
 atls config set profiles.default.bitbucket_url https://your-bitbucket.example.com
 ```
-`config set` changes server URLs, `storage`, `ca_bundle` and the credential commands only from an interactive terminal; elsewhere (for example an AI agent's shell) it refuses, and you can edit the config file instead.
+`config set` changes server URLs, `storage`, `ca_bundle` and the credential commands only from an interactive terminal; elsewhere (for example an AI agent's shell) it refuses. This check guards against unattended changes; it is not a security boundary. Environment variables (`ATLS_*_URL`, tokens, proxy variables) are trusted input: never let an agent set them from page or issue content.
 Or via environment variables:
 ```bash
 export ATLS_DEFAULT_JIRA_URL="https://your-jira.example.com"

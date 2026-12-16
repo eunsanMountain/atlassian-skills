@@ -496,7 +496,9 @@ class TestConfigSetKeys:
 
         assert result.exit_code == 1, result.output
         assert "interactive terminal" in result.output
-        assert str(isolated_config) in result.output
+        # The refusal does not point an unattended caller at another way to make the change.
+        assert str(isolated_config) not in result.output
+        assert "edit" not in result.output
         assert isolated_config.read_bytes() == before
 
     @pytest.mark.parametrize("field", _SENSITIVE_PROFILE_FIELDS)
