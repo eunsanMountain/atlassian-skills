@@ -85,6 +85,41 @@ class TestIssueModel:
         assert issue.description is None
         assert issue.labels == []
         assert issue.components == []
+        assert issue.environment is None
+
+    def test_issue_rest_field_names_populate(self) -> None:
+        """Jira REST v2 spells these fields fixVersions / resolutiondate / duedate / environment."""
+        data: dict = {
+            "id": "10",
+            "key": "PROJ-10",
+            "fields": {
+                "summary": "REST names",
+                "fixVersions": [{"id": "100", "name": "1.2.0", "released": False}],
+                "resolutiondate": "2024-06-02T10:00:00.000+0000",
+                "duedate": "2024-07-01",
+                "environment": "Ubuntu 22.04, Chrome 120",
+            },
+        }
+        issue = Issue.model_validate(data)
+        assert [v.name for v in issue.fix_versions] == ["1.2.0"]
+        assert issue.resolution_date == "2024-06-02T10:00:00.000+0000"
+        assert issue.due_date == "2024-07-01"
+        assert issue.environment == "Ubuntu 22.04, Chrome 120"
+
+    def test_issue_snake_case_names_still_populate(self) -> None:
+        """populate_by_name keeps callers that pass the Python field names working."""
+        issue = Issue(
+            id="11",
+            key="PROJ-11",
+            fix_versions=[{"id": "101", "name": "2.0"}],
+            resolution_date="2024-06-03",
+            due_date="2024-08-01",
+            environment="prod",
+        )
+        assert [v.name for v in issue.fix_versions] == ["2.0"]
+        assert issue.resolution_date == "2024-06-03"
+        assert issue.due_date == "2024-08-01"
+        assert issue.environment == "prod"
 
 
 class TestSearchResultModel:

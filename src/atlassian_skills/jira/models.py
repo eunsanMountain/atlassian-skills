@@ -113,11 +113,12 @@ class Issue(BaseModel):
     project: Project | None = None
     labels: list[str] = Field(default_factory=list)
     components: list[ProjectComponent] = Field(default_factory=list)
-    fix_versions: list[ProjectVersion] = Field(default_factory=list)
+    fix_versions: list[ProjectVersion] = Field(default_factory=list, alias="fixVersions")
     created: str | None = None
     updated: str | None = None
-    resolution_date: str | None = None
-    due_date: str | None = None
+    resolution_date: str | None = Field(default=None, alias="resolutiondate")
+    due_date: str | None = Field(default=None, alias="duedate")
+    environment: str | None = None
     parent: Issue | None = None
     attachment: list[dict[str, Any]] = Field(default_factory=list)
     custom_fields: dict[str, Any] = Field(default_factory=dict, exclude=True)

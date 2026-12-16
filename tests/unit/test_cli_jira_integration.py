@@ -62,6 +62,34 @@ def test_cli_jira_issue_get_json_format() -> None:
 
 
 @respx.mock
+def test_cli_jira_issue_get_json_reads_rest_field_names() -> None:
+    """JSON output carries fixVersions / resolutiondate / duedate / environment from a REST v2 response."""
+    respx.get(f"{JIRA_URL}/rest/api/2/issue/PROJ-9").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "9",
+                "key": "PROJ-9",
+                "fields": {
+                    "summary": "REST names",
+                    "fixVersions": [{"id": "100", "name": "1.2.0"}],
+                    "resolutiondate": "2024-06-02T10:00:00.000+0000",
+                    "duedate": "2024-07-01",
+                    "environment": "Ubuntu 22.04",
+                },
+            },
+        )
+    )
+    result = runner.invoke(app, ["--format", "json", "jira", "issue", "get", "PROJ-9"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert [v["name"] for v in data["fix_versions"]] == ["1.2.0"]
+    assert data["resolution_date"] == "2024-06-02T10:00:00.000+0000"
+    assert data["due_date"] == "2024-07-01"
+    assert data["environment"] == "Ubuntu 22.04"
+
+
+@respx.mock
 def test_cli_jira_issue_get_json_reports_conversion_warnings() -> None:
     fixture = _load("get-issue-proj3.json")
     fixture["description"] = "[~sample-user]"
