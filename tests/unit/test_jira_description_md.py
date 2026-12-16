@@ -30,9 +30,9 @@ from atlassian_skills.jira.description_binding import read_binding
 
 PLAIN = "h2. Title\n\nplain paragraph\n"
 MENTION = "h2. Title\n\n[~alice] please review\n"
-#: Markdown written into a wiki field: `##` is a numbered-list marker there, so
-#: the heading is not a heading. Zero warnings, zero losses, entirely wrong.
-MARKDOWN_LOOKING = "## 방향\n# first\n# second\n"
+#: A table with no header row and a short row: zero warnings, zero losses, and a
+#: write-back that adds a header row and pads the short row.
+WRITE_BACK_DIFFERS = "|a|b|\n|c|\n"
 
 
 class FakeIssue:
@@ -66,8 +66,8 @@ class FakeIssue:
 
 @pytest.mark.parametrize(
     ("body", "why"),
-    [(MENTION, "identity_not_carried"), (MARKDOWN_LOOKING, "write_back_would_change_the_body")],
-    ids=["mention", "markdown-looking"],
+    [(MENTION, "identity_not_carried"), (WRITE_BACK_DIFFERS, "write_back_would_change_the_body")],
+    ids=["mention", "write-back-differs"],
 )
 def test_an_unmanageable_description_is_not_written_as_markdown(body: str, why: str, tmp_path: Path) -> None:
     issue = FakeIssue(body)

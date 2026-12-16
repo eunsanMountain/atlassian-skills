@@ -164,19 +164,33 @@ def test_a_body_with_no_identity_and_a_clean_round_trip_is_ready() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_the_markdown_looking_body_is_refused_although_it_reports_no_loss() -> None:
-    """The measured worst case, run through the real converter.
+def test_a_body_whose_write_back_differs_is_refused_although_it_reports_no_loss() -> None:
+    """Run through the real converter.
 
-    `## 방향` is a numbered-list marker in Jira wiki, so this body reads as a
-    list and the heading is gone -- with no warning and no loss to report. Only
-    the round trip catches it, which is why the grade is built on one.
+    A table with no header row and a short second row reads with no warning and
+    no loss, and writes back with an empty header row added and the short row
+    padded. Only the round trip catches it, which is why the grade is built on one.
+    """
+
+    wiki = "|a|b|\n|c|\n"
+    grade = grade_description(wiki, read_report=_real_report(wiki))
+
+    assert grade.status == WIKI_REQUIRED
+    assert "write_back_would_change_the_body" in grade.reasons
+
+
+def test_markdown_written_into_the_wiki_field_is_managed_once_it_round_trips() -> None:
+    """The measured worst case: `##` is a numbered-list marker in Jira wiki.
+
+    It used to read as a flat list and lose the nesting. The converter now keeps
+    the depth under an empty item and writes the same markers back, so the round
+    trip proves the body and the grade follows the proof, not the appearance.
     """
 
     wiki = "## 방향\n# first\n# second\n"
     grade = grade_description(wiki, read_report=_real_report(wiki))
 
-    assert grade.status == WIKI_REQUIRED
-    assert "write_back_would_change_the_body" in grade.reasons
+    assert grade.status == MARKDOWN_READY
 
 
 def test_a_body_that_would_come_back_different_is_refused() -> None:

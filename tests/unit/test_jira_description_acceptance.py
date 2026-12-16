@@ -193,7 +193,7 @@ def test_a_server_that_only_normalises_whitespace_still_publishes(tmp_path: Path
 
 UNSUPPORTED = {
     "mention": "h2. Title\n\n[~alice] please review\n",
-    "markdown_looking": "## 방향\n# first\n# second\n",
+    "write_back_differs": "|a|b|\n|c|\n",
 }
 
 

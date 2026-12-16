@@ -32,7 +32,7 @@ def test_jira_read_hint_quotes_the_issue_key(cli_env: None) -> None:
             json={
                 "id": "10001",
                 "key": "PROJ-1",
-                "fields": {"summary": "s", "description": "* a\n** b\n*# c", "status": {"name": "Open"}},
+                "fields": {"summary": "s", "description": "|a|b|\n|c|", "status": {"name": "Open"}},
             },
         )
     )
