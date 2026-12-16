@@ -207,3 +207,29 @@ def test_an_instance_at_the_root_still_refuses_dot_segments() -> None:
     assert outside.called is False
 
     assert ConfluenceClient(root, CRED).fetch_attachment_bytes("att1", "/download/attachments/1/a.png") == PNG
+
+
+@pytest.mark.parametrize("location", ["/admin/secret", "https://h.example.com/outside/x", "/wiki/x/../../admin"])
+def test_a_redirect_outside_the_base_path_is_not_followed(location: str) -> None:
+    from atlassian_skills.core.client import BaseClient
+
+    client = BaseClient(WIKI, CRED)
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{WIKI}/rest/api/x").mock(return_value=httpx.Response(302, headers={"location": location}))
+        elsewhere = router.route(host="h.example.com").mock(return_value=httpx.Response(200, json={"ok": 1}))
+        with pytest.raises(ValidationError) as caught:
+            client.get("/rest/api/x")
+    assert caught.value.context["reason"] == "server_path_outside_base"
+    assert not elsewhere.called
+
+
+def test_a_redirect_under_the_base_path_is_followed() -> None:
+    """Control: a redirect that stays under the base path is still followed."""
+
+    from atlassian_skills.core.client import BaseClient
+
+    client = BaseClient(WIKI, CRED)
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{WIKI}/rest/api/x").mock(return_value=httpx.Response(302, headers={"location": "/wiki/rest/y"}))
+        router.get(f"{WIKI}/rest/y").mock(return_value=httpx.Response(200, json={"ok": 1}))
+        assert client.get("/rest/api/x").json() == {"ok": 1}
