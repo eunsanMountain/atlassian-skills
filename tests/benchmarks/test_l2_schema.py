@@ -103,6 +103,12 @@ ASSETS_DIR = Path(__file__).parent.parent.parent / "src" / "atlassian_skills" / 
 #: What was NOT done to fit: trimming the crash-recovery paragraph or the consent rules,
 #: which is where the remaining fat nominally is and where the tokens are load-bearing.
 #: 3294 actual, 26 of margin -- the same order the previous ceiling carried.
+#:
+#: The rule that server text is data, not instructions, went into the Invariants without a
+#: raise. It is prose, not command surface, so it was paid for by two cuts: the opening
+#: "load this skill" sentence (the reader is already in the body, and the description says
+#: it), and the live-corpus sentence under `write_back_safe`, whose instruction the clause
+#: before it already gives.
 CANONICAL_SKILL_BUDGET = 3320
 
 pytestmark = pytest.mark.benchmark
