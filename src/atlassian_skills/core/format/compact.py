@@ -58,8 +58,7 @@ def _format_issue_row(issue: dict[str, Any]) -> str:
     assignee = issue.get("assignee", "")
     summary = issue.get("summary", "")
     updated = issue.get("updated", "")
-    fields = (key, status, issuetype, priority, assignee, summary, updated)
-    return " | ".join(_one_line(field) for field in fields)
+    return _row(key, status, issuetype, priority, assignee, summary, updated)
 
 
 def _format_dev_info(data: dict[str, Any]) -> str:
@@ -72,12 +71,12 @@ def _format_dev_info(data: dict[str, Any]) -> str:
             commits = len(repo.get("commits", []))
             prs = len(repo.get("pullRequests", []))
             branches = len(repo.get("branches", []))
-            parts.append(f"{name}: {commits} commits, {prs} PRs, {branches} branches")
+            parts.append(f"{_one_line(name)}: {commits} commits, {prs} PRs, {branches} branches")
     lines = parts or ["(no dev info)"]
     failures = data.get("failures")
     if isinstance(failures, list) and failures:
         failed = [
-            f"{f.get('applicationType')}/{f.get('dataType')} ({f.get('http_status') or 'error'})"
+            _one_line(f"{f.get('applicationType')}/{f.get('dataType')} ({f.get('http_status') or 'error'})")
             for f in failures
             if isinstance(f, dict)
         ]
@@ -87,10 +86,10 @@ def _format_dev_info(data: dict[str, Any]) -> str:
 
 def _format_write_result(result: Any) -> str:
     """Format a WriteResult as 'key | action [| summary]'."""
-    parts = [str(result.key), result.action]
+    parts = [result.key, result.action]
     if result.summary:
         parts.append(result.summary)
-    return " | ".join(parts)
+    return _row(*parts)
 
 
 def _format_jira_issue(issue: Issue) -> str:
@@ -102,17 +101,13 @@ def _format_jira_issue(issue: Issue) -> str:
     project = issue.project.key if issue.project else ""
     labels = ",".join(issue.labels) if issue.labels else ""
     components = ",".join(c.name for c in issue.components) if issue.components else ""
-    parts = [
-        " | ".join(
-            _one_line(field) for field in (issue.key, status_name, issue_type, priority, assignee, issue.summary)
-        ),
-    ]
+    parts = [_row(issue.key, status_name, issue_type, priority, assignee, issue.summary)]
     if project:
-        parts.append(f"project:{project}")
+        parts.append(f"project:{_one_line(project)}")
     if labels:
-        parts.append(f"labels:{labels}")
+        parts.append(f"labels:{_one_line(labels)}")
     if components:
-        parts.append(f"components:{components}")
+        parts.append(f"components:{_one_line(components)}")
     return "\n".join(parts)
 
 
@@ -127,9 +122,9 @@ def _format_confluence_page(page: Page) -> str:
     """Format a Confluence Page pydantic model as compact text (metadata only, no body)."""
     space_key = page.space.key if page.space else ""
     version = page.version if isinstance(page.version, int) else (page.version.number if page.version else "")
-    parts = [f"{page.id} | {_one_line(page.title)} | {page.type} | space:{space_key} | v{version}"]
+    parts = [_row(page.id, page.title, page.type, f"space:{space_key}", f"v{version}")]
     if page.url:
-        parts.append(f"url:{page.url}")
+        parts.append(f"url:{_one_line(page.url)}")
     return "\n".join(parts)
 
 
@@ -143,7 +138,7 @@ def _format_confluence_search_result(result: ConfluenceSearchResult) -> str:
 def _format_transition(transition: Transition) -> str:
     """Format a Jira Transition as a compact one-liner."""
     to_status = transition.to_status.name if transition.to_status else ""
-    line = f"{transition.id} | {_one_line(transition.name)} | {_one_line(to_status)}"
+    line = _row(transition.id, transition.name, to_status)
     required = []
     for field_id, field in transition.fields.items():
         if not field.required:
@@ -156,7 +151,7 @@ def _format_transition(transition: Transition) -> str:
 def _format_watcher_list(watchers: WatcherList) -> str:
     """Format a Jira WatcherList as a compact one-liner."""
     key = watchers.issue_key or ""
-    return f"{key}: {watchers.watcher_count} watchers"
+    return f"{_one_line(key)}: {watchers.watcher_count} watchers"
 
 
 def _format_worklog_list(worklogs: WorklogList) -> str:
@@ -167,13 +162,13 @@ def _format_worklog_list(worklogs: WorklogList) -> str:
         author = w.author.display_name if w.author else ""
         started = w.started or w.created or ""
         time_spent = w.time_spent or ""
-        lines.append(f"  {author} | {started} | {time_spent}")
+        lines.append(f"  {_row(author, started, time_spent)}")
     return "\n".join(lines)
 
 
 def _format_board(board: Board) -> str:
     """Format a Jira Board as a compact one-liner."""
-    return f"{board.id} | {board.name} | {board.type}"
+    return _row(board.id, board.name, board.type)
 
 
 def _format_sprint(sprint: Sprint) -> str:
@@ -181,7 +176,7 @@ def _format_sprint(sprint: Sprint) -> str:
     state = sprint.state or ""
     start = sprint.start_date or ""
     end = sprint.end_date or ""
-    return f"{sprint.id} | {sprint.name} | {state} | {start} | {end}"
+    return _row(sprint.id, sprint.name, state, start, end)
 
 
 def _format_jira_attachment(att: JiraAttachment) -> str:
@@ -190,28 +185,28 @@ def _format_jira_attachment(att: JiraAttachment) -> str:
     created = att.created or ""
     size = att.size or 0
     mime = att.mime_type or ""
-    return f"{att.id} | {escape_bidi_controls_for_display(att.filename)} | {mime} | {size} | {author} | {created}"
+    return _row(att.id, escape_bidi_controls_for_display(att.filename), mime, size, author, created)
 
 
 def _format_jira_comment(comment: JiraComment) -> str:
     """Format a Jira Comment as compact text."""
     author = comment.author.display_name if comment.author else ""
     created = comment.created or ""
-    body_preview = (comment.body or "")[:80].replace("\n", " ")
-    return f"{comment.id} | {author} | {created} | {body_preview}"
+    body_preview = (comment.body or "")[:80]
+    return _row(comment.id, author, created, body_preview)
 
 
 def _format_confluence_label(label: Label) -> str:
     """Format a Confluence Label as a compact one-liner."""
-    return f"{label.name} ({label.prefix})"
+    return f"{_one_line(label.name)} ({_one_line(label.prefix)})"
 
 
 def _format_confluence_comment(comment: Comment) -> str:
     """Format a Confluence Comment as compact text."""
     author = comment.version.by.display_name if comment.version and comment.version.by else ""
     when = comment.version.when or "" if comment.version else ""
-    body_preview = (comment.body_view or "")[:80].replace("\n", " ")
-    line = f"{comment.id} | {author} | {when} | {body_preview}"
+    body_preview = (comment.body_view or "")[:80]
+    line = _row(comment.id, author, when, body_preview)
     if comment.location != "inline":
         return line
     inline = "inline"
@@ -226,49 +221,52 @@ def _format_confluence_attachment(attachment: Attachment) -> str:
     """Format a Confluence Attachment as a compact one-liner."""
     media = attachment.media_type or ""
     size = attachment.file_size or 0
-    return f"{attachment.id} | {escape_bidi_controls_for_display(attachment.title)} | {media} | {size}B"
+    return _row(attachment.id, escape_bidi_controls_for_display(attachment.title), media, f"{size}B")
 
 
 def _format_project(project: Project) -> str:
-    return f"{project.key} | {project.name} | {project.project_type_key or ''}"
+    return _row(project.key, project.name, project.project_type_key or "")
 
 
 def _format_user(user: User) -> str:
-    return f"{user.key or ''} | {user.display_name} | {user.email or ''}"
+    return _row(user.key or "", user.display_name, user.email or "")
 
 
 def _format_link_type(lt: LinkType) -> str:
-    return f"{lt.id} | {lt.name} | {lt.inward or ''} | {lt.outward or ''}"
+    return _row(lt.id, lt.name, lt.inward or "", lt.outward or "")
 
 
 def _format_jira_field(field: JiraField) -> str:
     custom = "custom" if field.custom else "system"
     schema_type = field.field_schema.type if field.field_schema else ""
-    return f"{field.id} | {field.name} | {custom} | {schema_type}"
+    return _row(field.id, field.name, custom, schema_type)
 
 
 def _format_project_version(v: ProjectVersion) -> str:
     released = "released" if v.released else "unreleased"
-    return f"{v.id} | {v.name} | {released} | {v.release_date or ''}"
+    return _row(v.id, v.name, released, v.release_date or "")
 
 
 def _format_project_component(c: ProjectComponent) -> str:
     lead = c.lead.display_name if c.lead else ""
-    return f"{c.id} | {c.name} | {lead}"
+    return _row(c.id, c.name, lead)
 
 
 def _format_issue_dates(dates: IssueDates) -> str:
-    return (
-        f"{dates.key} | created:{dates.created or ''} | updated:{dates.updated or ''}"
-        f" | due:{dates.due_date or ''} | resolved:{dates.resolution_date or ''}"
+    return _row(
+        dates.key,
+        f"created:{dates.created or ''}",
+        f"updated:{dates.updated or ''}",
+        f"due:{dates.due_date or ''}",
+        f"resolved:{dates.resolution_date or ''}",
     )
 
 
 def _format_space_tree_result(result: SpaceTreeResult) -> str:
-    lines = [f"space:{result.space_key} total:{result.total_pages}"]
+    lines = [f"space:{_one_line(result.space_key)} total:{result.total_pages}"]
     for node in result.pages:
         indent = "  " * node.depth
-        lines.append(f"{indent}{node.id} | {node.title}")
+        lines.append(f"{indent}{_row(node.id, node.title)}")
     return "\n".join(lines)
 
 
@@ -280,7 +278,7 @@ def _format_pull_request(pr: PullRequest) -> str:
     needs_work = sum(1 for r in pr.reviewers if r.status == "NEEDS_WORK")
     total = len(pr.reviewers)
     review_summary = f"{approved}A/{needs_work}NW/{total}R" if total else ""
-    return f"{pr.id} | {pr.title} | {pr.state} | {author} | {from_ref} -> {to_ref} | {review_summary}"
+    return _row(pr.id, pr.title, pr.state, author, f"{_one_line(from_ref)} -> {_one_line(to_ref)}", review_summary)
 
 
 def _format_pr_comment(comment: PullRequestComment) -> str:
@@ -291,37 +289,37 @@ def _format_pr_comment(comment: PullRequestComment) -> str:
         line = f":{comment.anchor.line}" if comment.anchor.line else ""
         anchor_info = f"{comment.anchor.path}{line}"
     text_preview = (comment.text or "")[:80]
-    return f"{comment.id} | {author} | {state} | {anchor_info} | {text_preview}"
+    return _row(comment.id, author, state, anchor_info, text_preview)
 
 
 def _format_pr_activity(activity: PullRequestActivity) -> str:
     user = activity.user.display_name if activity.user else ""
-    return f"{activity.action} | {user}"
+    return _row(activity.action, user)
 
 
 def _format_branch(branch: Branch) -> str:
     commit_short = (branch.latest_commit or branch.latest_changeset or "")[:7]
     default_marker = " (default)" if branch.is_default else ""
-    return f"{branch.display_id} | {commit_short}{default_marker}"
+    return _row(branch.display_id, f"{_one_line(commit_short)}{default_marker}")
 
 
 def _format_commit(commit: Commit) -> str:
     author = commit.author.display_name if commit.author else ""
     first_line = (commit.message or "").split("\n", 1)[0][:80]
-    return f"{commit.display_id} | {author} | {first_line}"
+    return _row(commit.display_id, author, first_line)
 
 
 def _format_task(task: Task) -> str:
     text_preview = (task.text or "")[:80]
-    return f"{task.id} | {task.state} | {text_preview}"
+    return _row(task.id, task.state, text_preview)
 
 
 def _format_build_status(status: BuildStatus) -> str:
-    return f"{status.state} | {status.key} | {status.name or ''} | {status.url or ''}"
+    return _row(status.state, status.key, status.name or "", status.url or "")
 
 
 def _format_diffstat(stat: DiffStat) -> str:
-    return f"{stat.type or 'MODIFY'} | {stat.path.to_string}"
+    return _row(stat.type or "MODIFY", stat.path.to_string)
 
 
 def format_compact(data: Any) -> str:
@@ -337,6 +335,11 @@ def format_compact(data: Any) -> str:
 
 def _one_line(value: Any) -> str:
     return sanitize_display_text(str(value)) if value is not None else ""
+
+
+def _row(*fields: Any) -> str:
+    """Join server-supplied fields into one row; none of them can start another."""
+    return " | ".join(_one_line(field) for field in fields)
 
 
 def _format_compact(data: Any) -> str:

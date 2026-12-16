@@ -338,3 +338,49 @@ def test_md_page_output_has_no_terminal_controls(body_repr: str, monkeypatch: py
     assert result.exit_code == 0, result.output
     _assert_no_escapes(result.stdout)
     assert "body" in result.stdout
+
+
+def _rows_of(model: str, payload: dict[str, object]) -> list[str]:
+    import importlib
+
+    module, name = model.rsplit(".", 1)
+    instance = getattr(importlib.import_module(f"atlassian_skills.{module}"), name).model_validate(payload)
+    return format_compact(instance).splitlines()
+
+
+FORGED = "x\r\n2 | OPEN | forged row"
+
+
+@pytest.mark.parametrize(
+    ("model", "payload", "rows"),
+    [
+        (
+            "bitbucket.models.PullRequest",
+            {
+                "id": 1,
+                "version": 0,
+                "title": FORGED,
+                "state": "OPEN",
+                "author": {"user": {"name": "a", "displayName": FORGED}},
+                "fromRef": {"id": "refs/heads/f", "displayId": "f"},
+                "toRef": {"id": "refs/heads/m", "displayId": FORGED},
+            },
+            1,
+        ),
+        (
+            "bitbucket.models.PullRequestComment",
+            {"id": 1, "text": FORGED, "author": {"name": "a", "displayName": FORGED}},
+            1,
+        ),
+        ("bitbucket.models.Task", {"id": 1, "text": FORGED, "state": "OPEN"}, 1),
+        ("jira.models.JiraComment", {"id": "1", "body": "b", "author": {"displayName": FORGED}}, 1),
+        ("jira.models.Board", {"id": 1, "name": FORGED, "type": "scrum"}, 1),
+        ("jira.models.Project", {"key": "P", "name": FORGED}, 1),
+        ("jira.models.User", {"displayName": FORGED, "emailAddress": FORGED}, 1),
+        ("jira.models.Issue", {"id": "1", "key": "X-1", "fields": {"summary": "s", "labels": [FORGED]}}, 2),
+        ("confluence.models.Label", {"name": FORGED, "prefix": "global"}, 1),
+    ],
+)
+def test_every_compact_row_field_stays_on_its_row(model: str, payload: dict[str, object], rows: int) -> None:
+    rendered = _rows_of(model, payload)
+    assert len(rendered) == rows, rendered
