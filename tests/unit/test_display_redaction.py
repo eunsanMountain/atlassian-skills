@@ -411,3 +411,83 @@ FORGED = "x\r\n2 | OPEN | forged row"
 def test_every_compact_row_field_stays_on_its_row(model: str, payload: dict[str, object], rows: int) -> None:
     rendered = _rows_of(model, payload)
     assert len(rendered) == rows, rendered
+
+
+# ---------------------------------------------------------------------------
+# Server bodies echoed by the Confluence view and diff commands
+# ---------------------------------------------------------------------------
+
+_WIKI = "https://wiki.example.com"
+# A storage body the converter accepts: C1, bidi and line-separator characters get through it.
+_HOSTILE_STORAGE = "<p>body \x9b31m a\u202eb c\u2028d</p>"
+
+
+def _page_payload(storage: str, *, view: str | None = None) -> dict[str, object]:
+    body: dict[str, object] = {"storage": {"value": storage, "representation": "storage"}}
+    if view is not None:
+        body["view"] = {"value": view, "representation": "view"}
+    return {
+        "id": "123",
+        "type": "page",
+        "status": "current",
+        "title": "T",
+        "space": {"key": "SP", "name": "Space"},
+        "version": {"number": 2},
+        "body": body,
+    }
+
+
+@pytest.mark.parametrize("command", ["view", "diff", "diff-xhtml", "diff-local"])
+@respx.mock
+def test_confluence_bodies_echoed_to_the_terminal_have_no_controls(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from atlassian_skills.cli.main import app
+    from atlassian_skills.core.config import Config
+
+    monkeypatch.setenv("ATLS_DEFAULT_CONFLUENCE_URL", _WIKI)
+    monkeypatch.setenv("ATLS_DEFAULT_CONFLUENCE_TOKEN", "test-token")
+    monkeypatch.setattr("atlassian_skills.cli.confluence.load_config", lambda: Config())
+    route = respx.get(f"{_WIKI}/rest/api/content/123")
+    if command == "view":
+        route.mock(return_value=httpx.Response(200, json=_page_payload("<p>x</p>", view=f"<p>body {HOSTILE}</p>")))
+        args = ["confluence", "page", "get", "123", "--body-repr", "view"]
+    elif command == "diff":
+        route.mock(
+            side_effect=lambda request: httpx.Response(
+                200,
+                json=_page_payload("<p>old</p>" if request.url.params["version"] == "1" else f"<p>body {HOSTILE}</p>"),
+            )
+        )
+        args = ["confluence", "page", "diff", "123", "--from", "1", "--to", "2"]
+    elif command == "diff-xhtml":
+        route.mock(return_value=httpx.Response(200, json=_page_payload(_HOSTILE_STORAGE)))
+        local = tmp_path / "page.xhtml"
+        local.write_text("<p>local</p>\n", encoding="utf-8")
+        args = ["confluence", "page", "diff-xhtml", "123", str(local)]
+    else:
+        route.mock(return_value=httpx.Response(200, json=_page_payload(_HOSTILE_STORAGE)))
+        local = tmp_path / "page.md"
+        local.write_text("local\n", encoding="utf-8")
+        args = ["confluence", "page", "diff-local", "123", str(local)]
+
+    result = CliRunner().invoke(app, ["--format", "compact", *args])
+    assert "body" in result.stdout, result.output
+    _assert_no_escapes(result.stdout)
+
+
+def test_directional_marks_are_shown_as_they_are() -> None:
+    """Marks only nudge neutral characters in right-to-left text; embeddings and isolates stay escaped."""
+
+    from atlassian_skills.core.attachment_io import escape_bidi_controls_for_display, safe_attachment_filename
+    from atlassian_skills.core.errors import sanitize_display_text
+
+    text = "\u05e9\u05dc\u05d5\u05dd\u200e (1)\u200f a\u061cb"
+    assert sanitize_display_text(text) == text
+    assert escape_bidi_controls_for_display(text) == text
+    assert sanitize_display_text("a\u202bb\u2067c\u2028d", single_line=False) == r"a\u202bb\u2067c\u2028d"
+    assert escape_bidi_controls_for_display("a\u202bb\u2067c") == r"a\u202bb\u2067c"
+    # Filenames still lose every directional control, marks included.
+    assert safe_attachment_filename("a\u200eb.png", "1") == "a_b.png"

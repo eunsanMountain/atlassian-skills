@@ -30,6 +30,9 @@ _BIDI_CONTROL_CODEPOINTS = frozenset(
         *range(0x2066, 0x206A),
     }
 )
+# Shown escaped in human output. The marks are left out: they cannot reorder a line, and
+# right-to-left names carry them. Filenames still replace every code point above.
+_DISPLAY_ESCAPED_CODEPOINTS = _BIDI_CONTROL_CODEPOINTS - {0x061C, 0x200E, 0x200F}
 
 # `/usr/bin/perl` inside Git Bash is the perl of the Git installation that owns that bash
 # (its MSYS root), so no PATH entry can substitute another program.
@@ -133,7 +136,8 @@ def escape_bidi_controls_for_display(value: str) -> str:
     """Make directional controls visible without changing remote identity values."""
 
     return "".join(
-        f"\\u{ord(character):04x}" if ord(character) in _BIDI_CONTROL_CODEPOINTS else character for character in value
+        f"\\u{ord(character):04x}" if ord(character) in _DISPLAY_ESCAPED_CODEPOINTS else character
+        for character in value
     )
 
 

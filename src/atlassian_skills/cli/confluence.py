@@ -683,7 +683,7 @@ def page_get(
                 )
                 typer.echo(format_output(payload, fmt))
             else:
-                typer.echo(page.body_view)
+                typer.echo(sanitize_display_text(page.body_view, single_line=False))
             return
 
         needs_body = body_repr in ("md", "raw", "storage") or fmt == OutputFormat.MD
@@ -880,7 +880,7 @@ def page_diff(
         if fmt == OutputFormat.JSON:
             typer.echo(json.dumps({"diff": diff}))
         else:
-            typer.echo(diff)
+            typer.echo(sanitize_display_text(diff, single_line=False))
     except AtlasError as e:
         _handle_error(e, fmt)
 
@@ -2077,7 +2077,7 @@ def page_diff_xhtml(
         if fmt == OutputFormat.JSON:
             typer.echo(format_output(result, fmt))
         else:
-            typer.echo(result["diff"] or "Identical (no differences)")
+            typer.echo(sanitize_display_text(result["diff"], single_line=False) or "Identical (no differences)")
         if not result["identical"]:
             raise typer.Exit(1)
     except AtlasError as e:
@@ -2427,7 +2427,7 @@ def page_diff_local(
             if fmt == OutputFormat.JSON:
                 typer.echo(json.dumps({"identical": False, "diff": result.diff_output, "conversion": conversion}))
             else:
-                typer.echo(result.diff_output)
+                typer.echo(sanitize_display_text(result.diff_output, single_line=False))
         if fmt != OutputFormat.JSON:
             _emit_conversion_diagnostics(ctx, result.warnings, result.losses, result.push_safe)
         raise typer.Exit(result.exit_code)

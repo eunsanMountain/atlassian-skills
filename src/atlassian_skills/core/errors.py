@@ -214,12 +214,13 @@ class RedirectInfo:
 
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-# Directional controls and line/paragraph separators reorder or break a terminal
-# line without being control characters. Same set as attachment_io's display
-# escaping (not imported: attachment_io imports this module), plus U+2028/U+2029.
-_VISIBLY_ESCAPED_CODEPOINTS = frozenset(
-    {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x2028, 0x2029}
-)
+# Directional embeddings, overrides and isolates and the line/paragraph separators
+# reorder or break a terminal line without being control characters. The marks
+# (U+200E, U+200F, U+061C) only nudge neutral characters, are common in
+# right-to-left text, and are shown as they are. Same set as attachment_io's
+# display escaping (not imported: attachment_io imports this module), plus
+# U+2028/U+2029.
+_VISIBLY_ESCAPED_CODEPOINTS = frozenset({*range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x2028, 0x2029})
 MAX_DISPLAY_URL_LEN = 300
 MAX_HEADER_VALUE_LEN = 256
 
