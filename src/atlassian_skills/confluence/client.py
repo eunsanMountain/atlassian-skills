@@ -470,6 +470,7 @@ class ConfluenceClient(BaseClient):
         download_link: str | None = None,
         writer: AttachmentWriter | None = None,
         overwrite: bool = False,
+        media_type: str | None = None,
     ) -> Path:
         """Download a single attachment.
 
@@ -480,7 +481,8 @@ class ConfluenceClient(BaseClient):
         Server/DC — see GitHub issue #1.
 
         An existing file at *output_path* is refused before anything is fetched,
-        unless *overwrite* is set.
+        unless *overwrite* is set. *media_type* is the attachment's declared type, if
+        the caller has it; it is read from the metadata when no link is given.
         """
         out = Path(output_path)
         if not overwrite:
@@ -489,7 +491,7 @@ class ConfluenceClient(BaseClient):
         batch = AttachmentWriteBatch(writer or resolve_attachment_writer(out.parent), refuse_existing=not overwrite)
         try:
             batch.bind_directory(out.parent)
-            content = self.fetch_attachment_bytes(att_id, download_link)
+            content = self.fetch_attachment_bytes(att_id, download_link, media_type=media_type)
             batch.add(out, content)
             batch.commit()
         except OSError as exc:

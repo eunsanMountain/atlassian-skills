@@ -119,7 +119,9 @@ class AssetManagedClient(ManagedClient):
     def list_attachments(self, page_id: str) -> list[SimpleNamespace]:
         return [self.attachment]
 
-    def fetch_attachment_bytes(self, attachment_id: str, download_link: str | None) -> bytes:
+    def fetch_attachment_bytes(
+        self, attachment_id: str, download_link: str | None, *, media_type: str | None = None
+    ) -> bytes:
         return b"synthetic-attachment-bytes"
 
 

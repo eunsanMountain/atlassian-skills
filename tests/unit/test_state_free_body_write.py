@@ -402,7 +402,7 @@ def test_same_target_asset_ancestor_symlink_swap_is_blocked_before_remote_mutati
             links=SimpleNamespace(download="/download/att-1"),
         )
     ]
-    client.fetch_attachment_bytes = lambda _attachment_id, _download_link: b"old"
+    client.fetch_attachment_bytes = lambda _attachment_id, _download_link, **_kwargs: b"old"
     client.uploads = 0
 
     def upload(*_args: object, **_kwargs: object) -> dict[str, object]:
@@ -628,7 +628,7 @@ def test_a_normalized_asset_bearing_publish_keeps_its_local_asset_paths(tmp_path
             links=SimpleNamespace(download="/download/att-1"),
         )
     ]
-    client.fetch_attachment_bytes = lambda _attachment_id, _download_link: b"old"
+    client.fetch_attachment_bytes = lambda _attachment_id, _download_link, **_kwargs: b"old"
     path = tmp_path / "page.md"
     asset_dir = tmp_path / "page.assets"
     pull_managed_suspending_the_write_policy(client, "123", path, asset_dir=asset_dir)

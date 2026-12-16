@@ -761,7 +761,7 @@ def snapshot_remote_attachments(client: Any, page_id: str) -> tuple[RemoteAttach
     snapshots: list[RemoteAttachmentSnapshot] = []
     for attachment in client.list_attachments(page_id):
         download_link = attachment.links.download if attachment.links else None
-        content = client.fetch_attachment_bytes(attachment.id, download_link)
+        content = client.fetch_attachment_bytes(attachment.id, download_link, media_type=attachment.media_type)
         snapshots.append(
             RemoteAttachmentSnapshot(
                 attachment_id=attachment.id,

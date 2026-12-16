@@ -113,7 +113,9 @@ def test_attachment_download_binds_parent_before_network_fetch(tmp_path: Path) -
     linked.symlink_to(managed, target_is_directory=True)
 
     class SwapClient:
-        def fetch_attachment_bytes(self, _attachment_id: str, _download_link: str | None) -> bytes:
+        def fetch_attachment_bytes(
+            self, _attachment_id: str, _download_link: str | None, *, media_type: str | None = None
+        ) -> bytes:
             linked.unlink()
             linked.symlink_to(outside, target_is_directory=True)
             return b"managed"

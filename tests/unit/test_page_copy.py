@@ -38,6 +38,7 @@ class FakeCopyClient:
         self.preexisting_title = "Source title"
         self.target_title_override: str | None = None
         self.replace_staged_path_with: Path | None = None
+        self.fetched_media_types: list[str | None] = []
 
     def get_page_raw(self, page_id: str, expand: str = "") -> dict[str, Any]:
         del expand
@@ -104,8 +105,11 @@ class FakeCopyClient:
             ]
         return []
 
-    def fetch_attachment_bytes(self, att_id: str, download_link: str | None = None) -> bytes:
+    def fetch_attachment_bytes(
+        self, att_id: str, download_link: str | None = None, *, media_type: str | None = None
+    ) -> bytes:
         del download_link
+        self.fetched_media_types.append(media_type)
         if att_id.startswith("att-source"):
             return self.attachment_bytes
         if att_id == "att-target":
@@ -268,6 +272,24 @@ def test_copy_page_preserves_storage_attachment_title_and_bytes() -> None:
     ]
     assert client.comments == [(client.target_id, "<p>Validation &lt;reason&gt;</p>")]
     assert client.deleted == []
+
+
+def test_copy_page_downloads_with_the_declared_media_types() -> None:
+    """The declared type is what lets a sign-in page served for an image be refused."""
+
+    client = FakeCopyClient()
+
+    copy_page(
+        client,
+        client.source_id,
+        destination_parent_id=client.parent_id,
+        destination_space="DST",
+        title="Copied title",
+        include_attachments=True,
+        verify=True,
+    )
+
+    assert client.fetched_media_types == [client.source_media_type, "image/png"]
 
 
 def test_copy_page_accepts_verified_create_response_before_search_index_catches_up() -> None:

@@ -192,7 +192,7 @@ def _stage_attachments(
     actual_total = 0
     for index, attachment in enumerate(snapshot.attachments):
         download_link = attachment.links.download if attachment.links is not None else None
-        content = client.fetch_attachment_bytes(attachment.id, download_link)
+        content = client.fetch_attachment_bytes(attachment.id, download_link, media_type=attachment.media_type)
         actual_total += len(content)
         if actual_total > max_total_attachment_bytes:
             raise ValidationError(
@@ -339,7 +339,7 @@ def _verify_target(
         sha256_equal: bool | None = None
         if verify_bytes:
             download_link = target.links.download if target.links is not None else None
-            target_content = client.fetch_attachment_bytes(target.id, download_link)
+            target_content = client.fetch_attachment_bytes(target.id, download_link, media_type=target.media_type)
             sha256_equal = hashlib.sha256(target_content).hexdigest() == item.sha256
             if not sha256_equal:
                 raise ValidationError(

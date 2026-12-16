@@ -216,7 +216,7 @@ def _stage_sidecar_assets(
             continue
         stored_name = allocate_attachment_filename(attachment.title, attachment.id, used_names)
         download_link = attachment.links.download if attachment.links else None
-        content = client.fetch_attachment_bytes(attachment.id, download_link)
+        content = client.fetch_attachment_bytes(attachment.id, download_link, media_type=attachment.media_type)
         batch.add(asset_dir / stored_name, content)
         replacements[original_filename] = stored_name
 

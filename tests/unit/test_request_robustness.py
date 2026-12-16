@@ -168,6 +168,68 @@ def test_confluence_single_download_uses_the_metadata_media_type(tmp_path: Path)
     assert not (tmp_path / "a.png").exists()
 
 
+_CONF_PAGE_WITH_IMAGE = {
+    "id": "5",
+    "type": "page",
+    "status": "current",
+    "title": "Page",
+    "space": {"key": "SP", "name": "Space"},
+    "version": {"number": 1},
+    "body": {
+        "storage": {
+            "value": '<p><ac:image><ri:attachment ri:filename="a.png" /></ac:image></p>',
+            "representation": "storage",
+        }
+    },
+}
+
+
+def _mock_page_with_unmarked_html_image() -> None:
+    respx.get(f"{CONF}/rest/api/content/5").mock(return_value=httpx.Response(200, json=_CONF_PAGE_WITH_IMAGE))
+    respx.get(f"{CONF}/rest/api/content/5/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [_CONF_ATTACHMENT], "size": 1, "_links": {}})
+    )
+    respx.get(f"{CONF}/download/attachments/5/a.png").mock(
+        return_value=httpx.Response(200, content=_UNMARKED_HTML, headers={"Content-Type": "text/html"})
+    )
+
+
+@respx.mock
+def test_confluence_download_with_a_link_uses_the_callers_media_type(tmp_path: Path) -> None:
+    _mock_page_with_unmarked_html_image()
+    with pytest.raises(AuthError):
+        ConfluenceClient(CONF, CRED).download_attachment(
+            "att7", tmp_path / "a.png", download_link="/download/attachments/5/a.png", media_type="image/png"
+        )
+    assert not (tmp_path / "a.png").exists()
+
+
+@respx.mock
+def test_sidecar_markdown_pull_refuses_html_for_an_image(tmp_path: Path) -> None:
+    from atlassian_skills.confluence.pull_md import pull_md
+
+    _mock_page_with_unmarked_html_image()
+    with pytest.raises(AuthError):
+        pull_md(
+            ConfluenceClient(CONF, CRED),
+            "5",
+            tmp_path / "page.md",
+            resolve_assets="sidecar",
+            asset_dir=tmp_path / "assets",
+        )
+    assert not (tmp_path / "page.md").exists()
+    assert not (tmp_path / "assets" / "a.png").exists()
+
+
+@respx.mock
+def test_managed_asset_snapshot_refuses_html_for_an_image() -> None:
+    from atlassian_skills.confluence.asset_sync import snapshot_remote_attachments
+
+    _mock_page_with_unmarked_html_image()
+    with pytest.raises(AuthError):
+        snapshot_remote_attachments(ConfluenceClient(CONF, CRED), "5")
+
+
 @respx.mock
 def test_redirect_to_dashboard_is_reported_as_login() -> None:
     respx.get(f"{JIRA}/secure/attachment/10/report.pdf").mock(

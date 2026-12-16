@@ -188,7 +188,7 @@ class TestPullMdResolveAssetsSidecar:
 
         result = _resolve_assets_sidecar(client, "12345", md_with_marker, asset_dir, md_path)
 
-        client.fetch_attachment_bytes.assert_called_once_with("att-001", None)
+        client.fetch_attachment_bytes.assert_called_once_with("att-001", None, media_type=None)
         assert (asset_dir / "diagram.png").read_bytes() == b"image-bytes"
         assert "assets/diagram.png" in result
         # Managed Markdown contains only the final binding marker; asset
@@ -337,7 +337,7 @@ class TestPullMdResolveAssetsSidecar:
 
         result = _resolve_assets_sidecar(client, "12345", f"{marker}\n{marker}\n", tmp_path / "assets")
 
-        client.fetch_attachment_bytes.assert_called_once_with("att-001", None)
+        client.fetch_attachment_bytes.assert_called_once_with("att-001", None, media_type=None)
         assert result.count("assets/diagram.png") == 2
 
 

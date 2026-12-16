@@ -76,7 +76,8 @@ class FakePage:
             name = path.rsplit("/", 1)[1]
             for item in self.attachments:
                 if item["title"] == name:
-                    return httpx.Response(200, content=item["data"], headers={"Content-Type": "image/png"})
+                    content_type = item.get("served_as", "image/png")
+                    return httpx.Response(200, content=item["data"], headers={"Content-Type": content_type})
             return httpx.Response(404)
         update = re.fullmatch(rf"/rest/api/content/{PAGE_ID}/child/attachment/(att\d+)/data", path)
         if request.method == "POST" and (path == f"/rest/api/content/{PAGE_ID}/child/attachment" or update):
@@ -487,3 +488,20 @@ def test_recovery_accepts_an_update_receipt_at_the_pulled_path(
     )
     [item], _digest, dirty = rebuild_managed_asset_plan(managed, (receipt,), managed_text=pending)
     assert item.action == "update" and dirty
+
+
+def test_a_managed_pull_refuses_an_html_page_served_for_an_image(server: FakePage, tmp_path: Path) -> None:
+    """A sign-in page without the usual form markers, sent with 200 for a PNG attachment."""
+
+    page = b"<html><body>Session expired</body></html>"
+    server.attachments.append(
+        {"id": "att9", "title": "diagram.png", "version": 1, "data": page, "served_as": "text/html;charset=UTF-8"}
+    )
+    server.storage = _PULLED_IMAGE
+    work = tmp_path / "work"
+    work.mkdir()
+
+    code, payload = _invoke("pull", PAGE_ID, "--output", str(work / "page.md"))
+    assert code == 6, payload
+    assert payload["error"]["context"]["reason"] == "login_page_returned"
+    assert [path for path in work.rglob("*") if path.is_file()] == []

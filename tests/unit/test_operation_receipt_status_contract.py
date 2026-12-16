@@ -140,7 +140,9 @@ class RecoveryClient:
                 )
         return attachments
 
-    def fetch_attachment_bytes(self, attachment_id: str, download_link: str | None) -> bytes:
+    def fetch_attachment_bytes(
+        self, attachment_id: str, download_link: str | None, *, media_type: str | None = None
+    ) -> bytes:
         if attachment_id == self.asset_id:
             return self.asset_bytes
         assert attachment_id in {self.created_id, "att-new-duplicate"}
@@ -616,7 +618,9 @@ class MultiCreateRecoveryClient(RecoveryClient):
         )
         return attachments
 
-    def fetch_attachment_bytes(self, attachment_id: str, download_link: str | None) -> bytes:
+    def fetch_attachment_bytes(
+        self, attachment_id: str, download_link: str | None, *, media_type: str | None = None
+    ) -> bytes:
         for candidate_id, _filename, content in self.created_assets:
             if candidate_id == attachment_id:
                 return content

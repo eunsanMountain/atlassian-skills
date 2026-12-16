@@ -579,7 +579,9 @@ def prepare_portable_pull(
                     context={"reason": "unsafe_asset_name", "filename": remote_name},
                 )
             download_link = attachment.links.download if getattr(attachment, "links", None) else None
-            content = client.fetch_attachment_bytes(attachment.id, download_link)
+            content = client.fetch_attachment_bytes(
+                attachment.id, download_link, media_type=getattr(attachment, "media_type", None)
+            )
             if no_assets:
                 references[remote_name] = remote_name
                 attachment_payloads.append((attachment, content, None))

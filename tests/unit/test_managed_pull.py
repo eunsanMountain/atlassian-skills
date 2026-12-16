@@ -49,7 +49,9 @@ class FakeAssetClient(FakeClient):
         assert page_id == "123456"
         return [self.attachment]
 
-    def fetch_attachment_bytes(self, attachment_id: str, download_link: str | None) -> bytes:
+    def fetch_attachment_bytes(
+        self, attachment_id: str, download_link: str | None, *, media_type: str | None = None
+    ) -> bytes:
         assert (attachment_id, download_link) == ("att-1", "/download/att-1")
         return b"synthetic-image"
 
