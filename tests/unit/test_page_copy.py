@@ -17,6 +17,7 @@ class FakeCopyClient:
     target_id = "target-1"
     source_storage = '<p><ac:image><ri:attachment ri:filename="a*b.png" /></ac:image></p>'
     attachment_bytes = b"exact attachment bytes"
+    source_media_type = "image/png"
 
     def __init__(self) -> None:
         self.created: list[dict[str, Any]] = []
@@ -85,7 +86,7 @@ class FakeCopyClient:
                     title="a*b.png" if index == 0 else f"asset-{index}.bin",
                     version=4,
                     file_size=len(self.attachment_bytes),
-                    media_type="image/png",
+                    media_type=self.source_media_type,
                     links=PageLinks(download="/download/source"),
                 )
                 for index in range(self.source_attachment_count)
@@ -156,6 +157,7 @@ class FakeCopyClient:
         *,
         filename: str | None = None,
         source_stream: BinaryIO | None = None,
+        media_type: str | None = None,
     ) -> dict[str, Any]:
         if self.fail_upload:
             raise ValidationError("upload failed", context={"reason": "test_upload_failure"})
@@ -170,6 +172,7 @@ class FakeCopyClient:
                 "filename": filename,
                 "bytes": content,
                 "comment": comment,
+                "media_type": media_type,
             }
         )
         return {"results": [{"id": "att-target", "title": filename, "version": {"number": 1}}], "size": 1}
@@ -260,6 +263,7 @@ def test_copy_page_preserves_storage_attachment_title_and_bytes() -> None:
             "filename": "a*b.png",
             "bytes": client.attachment_bytes,
             "comment": "Copied by atls page copy",
+            "media_type": "image/png",
         }
     ]
     assert client.comments == [(client.target_id, "<p>Validation &lt;reason&gt;</p>")]
@@ -555,3 +559,21 @@ def test_copy_page_upload_uses_opened_staged_inode_when_leaf_is_replaced(tmp_pat
     assert result["status"] == "copied"
     assert client.uploaded[0]["bytes"] == client.attachment_bytes
     assert attacker_file.read_bytes() == b"attacker-controlled bytes"
+
+
+def test_copy_page_reuploads_with_the_source_attachment_media_type() -> None:
+    """The copy keeps the source's stored media type instead of guessing one from the filename."""
+    client = FakeCopyClient()
+    client.source_media_type = "application/vnd.jgraph.mxfile"
+
+    result = copy_page(
+        client,
+        client.source_id,
+        destination_parent_id=client.parent_id,
+        destination_space="DST",
+        title="Copied title",
+        include_attachments=True,
+    )
+
+    assert result["status"] == "copied"
+    assert [item["media_type"] for item in client.uploaded] == ["application/vnd.jgraph.mxfile"]

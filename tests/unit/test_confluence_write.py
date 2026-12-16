@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
@@ -400,6 +401,102 @@ def test_upload_attachment_sets_nocheck_header(client: ConfluenceClient, tmp_pat
 
     req = route.calls[0].request
     assert req.headers.get("X-Atlassian-Token") == "nocheck"
+
+
+# ---------------------------------------------------------------------------
+# upload_attachment — multipart part content type
+# ---------------------------------------------------------------------------
+
+
+def _part_content_type(route: respx.Route) -> bytes:
+    content = route.calls[0].request.content
+    header = content.split(b"\r\n\r\n", 1)[0]
+    lines = [line for line in header.split(b"\r\n") if line.lower().startswith(b"content-type:")]
+    assert len(lines) == 1, header
+    return lines[0].split(b":", 1)[1].strip()
+
+
+@respx.mock
+def test_upload_attachment_uses_explicit_media_type(client: ConfluenceClient, tmp_path: Path) -> None:
+    test_file = tmp_path / "logo.bin"
+    test_file.write_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'/>")
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att500", "title": "logo.bin"}]})
+    )
+
+    client.upload_attachment("100", test_file, media_type="image/svg+xml")
+
+    assert _part_content_type(route) == b"image/svg+xml"
+
+
+@respx.mock
+def test_upload_attachment_raw_uses_explicit_media_type(client: ConfluenceClient, tmp_path: Path) -> None:
+    test_file = tmp_path / "logo.bin"
+    test_file.write_bytes(b"\x00\x01")
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att501", "title": "logo.bin"}]})
+    )
+
+    client._upload_attachment_raw("100", test_file, media_type="image/png")
+
+    assert _part_content_type(route) == b"image/png"
+
+
+@respx.mock
+def test_upload_attachment_drawio_filename_is_mxfile(client: ConfluenceClient, tmp_path: Path) -> None:
+    test_file = tmp_path / "flow.drawio"
+    test_file.write_bytes(b"compressed-or-anything")
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att502", "title": "flow.drawio"}]})
+    )
+
+    client.upload_attachment("100", test_file)
+
+    assert _part_content_type(route) == b"application/vnd.jgraph.mxfile"
+
+
+@respx.mock
+def test_upload_attachment_sniffs_mxfile_content_after_bom_and_whitespace(
+    client: ConfluenceClient, tmp_path: Path
+) -> None:
+    body = b'\xef\xbb\xbf \n\t<mxfile host="app.diagrams.net"><diagram/></mxfile>'
+    test_file = tmp_path / "flow.xml"
+    test_file.write_bytes(body)
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att503", "title": "flow.xml"}]})
+    )
+
+    client.upload_attachment("100", test_file)
+
+    assert _part_content_type(route) == b"application/vnd.jgraph.mxfile"
+    # Sniffing must not consume the bytes that are uploaded.
+    assert body in route.calls[0].request.content
+
+
+@respx.mock
+def test_upload_attachment_sniff_keeps_source_stream_position(client: ConfluenceClient, tmp_path: Path) -> None:
+    body = b"<mxfile><diagram/></mxfile>"
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att504", "title": "flow"}]})
+    )
+
+    client.upload_attachment("100", tmp_path / "unused", filename="flow", source_stream=io.BytesIO(body))
+
+    assert _part_content_type(route) == b"application/vnd.jgraph.mxfile"
+    assert body in route.calls[0].request.content
+
+
+@respx.mock
+def test_upload_attachment_non_mxfile_xml_keeps_filename_guess(client: ConfluenceClient, tmp_path: Path) -> None:
+    test_file = tmp_path / "data.xml"
+    test_file.write_bytes(b"<?xml version='1.0'?><mxGraphModel/>")
+    route = respx.post(f"{BASE_URL}/rest/api/content/100/child/attachment").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "att505", "title": "data.xml"}]})
+    )
+
+    client.upload_attachment("100", test_file)
+
+    assert _part_content_type(route) == b"application/xml"
 
 
 @respx.mock

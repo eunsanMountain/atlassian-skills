@@ -518,6 +518,7 @@ def copy_page(
                             attachment_comment,
                             filename=item.attachment.title,
                             source_stream=source_stream,
+                            media_type=item.attachment.media_type,
                         )
                 page_evidence, attachment_evidence = _verify_target(
                     client,

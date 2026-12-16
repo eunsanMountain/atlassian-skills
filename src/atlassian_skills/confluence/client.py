@@ -31,6 +31,31 @@ from atlassian_skills.jira.models import User
 #: caller error and is refused before any request; see `upload_attachments_batch`.
 _IF_EXISTS_MODES = frozenset({"skip", "version", "replace"})
 
+#: draw.io diagram files. Python's mimetypes table has no entry for `.drawio`, and a
+#: diagram saved as `.xml` guesses `application/xml`; either way the draw.io macro
+#: does not recognise the attachment.
+_DRAWIO_MEDIA_TYPE = "application/vnd.jgraph.mxfile"
+_UTF8_BOM = b"\xef\xbb\xbf"
+_SNIFF_BYTES = 512
+
+
+def _upload_media_type(filename: str, stream: BinaryIO) -> str:
+    """Content type for an upload part when the caller did not give one.
+
+    A `.drawio` name or a body that starts with `<mxfile` (after an optional BOM and
+    whitespace) is a draw.io diagram; anything else is guessed from the filename. The
+    body is read only from a seekable stream, which is put back where it was.
+    """
+    if Path(filename).suffix.lower() == ".drawio":
+        return _DRAWIO_MEDIA_TYPE
+    if stream.seekable():
+        start = stream.tell()
+        head = stream.read(_SNIFF_BYTES)
+        stream.seek(start)
+        if head.removeprefix(_UTF8_BOM).lstrip().startswith(b"<mxfile"):
+            return _DRAWIO_MEDIA_TYPE
+    return mimetypes.guess_type(filename)[0] or "application/octet-stream"
+
 
 class ConfluenceClient(BaseClient):
     def __init__(
@@ -590,6 +615,7 @@ class ConfluenceClient(BaseClient):
         filename: str | None = None,
         attachment_id: str | None = None,
         source_stream: BinaryIO | None = None,
+        media_type: str | None = None,
     ) -> dict[str, Any]:
         """Upload a single attachment to a page.
 
@@ -598,6 +624,9 @@ class ConfluenceClient(BaseClient):
         already holds, so a caller uploading the same filename twice has to say which
         stored attachment it means -- see `upload_attachments_batch`, which found this
         first.
+
+        `media_type` sets the multipart part's content type. Without it the type is
+        detected (see `_upload_media_type`).
         """
         path = Path(file_path)
         if source_stream is None and not path.exists():
@@ -609,6 +638,7 @@ class ConfluenceClient(BaseClient):
             filename=filename,
             attachment_id=attachment_id,
             source_stream=source_stream,
+            media_type=media_type,
         )
 
     def _upload_attachment_raw(
@@ -620,15 +650,16 @@ class ConfluenceClient(BaseClient):
         filename: str | None = None,
         attachment_id: str | None = None,
         source_stream: BinaryIO | None = None,
+        media_type: str | None = None,
     ) -> dict[str, Any]:
         """Low-level attachment upload using httpx multipart."""
         url = f"/rest/api/content/{page_id}/child/attachment"
         if attachment_id is not None:
             url = f"{url}/{attachment_id}/data"
         upload_filename = filename or path.name
-        mime_type = mimetypes.guess_type(upload_filename)[0] or "application/octet-stream"
 
         def upload(stream: BinaryIO) -> Any:
+            mime_type = media_type or _upload_media_type(upload_filename, stream)
             files = {"file": (upload_filename, stream, mime_type)}
             data: dict[str, str] | None = {"comment": comment} if comment else None
             return self.request(
