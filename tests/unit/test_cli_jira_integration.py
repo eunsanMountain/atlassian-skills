@@ -528,3 +528,45 @@ def test_cli_jira_exit_codes(http_status: int, expected_exit: int) -> None:
     )
     result = runner.invoke(app, ["jira", "issue", "get", "PROJ-3"])
     assert result.exit_code == expected_exit
+
+
+_CODE_LITERAL_MD = "```\nend {code} here\n```\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["jira", "issue", "create", "--project", "PROJ", "--type", "Bug", "--summary", "S", "--body-format", "md"],
+        ["jira", "issue", "update", "PROJ-1", "--body-format", "md"],
+        ["jira", "comment", "add", "PROJ-1", "--body-format", "md"],
+        ["jira", "comment", "edit", "PROJ-1", "10001", "--body-format", "md"],
+        ["jira", "issue", "transition", "PROJ-1", "--transition-id", "31", "--comment-format", "md", "--comment"],
+        ["jira", "worklog", "add", "PROJ-1", "--time-spent-seconds", "60", "--comment-format", "md", "--comment"],
+    ],
+    ids=["issue-create", "issue-update", "comment-add", "comment-edit", "transition", "worklog"],
+)
+@pytest.mark.parametrize("fmt", ["json", "compact"])
+def test_markdown_jira_cannot_carry_is_a_validation_error_on_every_write(
+    argv: list[str], fmt: str, tmp_path: Path
+) -> None:
+    """A code block holding `{code}` would end early in Jira wiki; every md write refuses it cleanly."""
+
+    if argv[-1] == "--comment":
+        argv = [*argv, _CODE_LITERAL_MD]
+    else:
+        body_file = tmp_path / "body.md"
+        body_file.write_text(_CODE_LITERAL_MD, encoding="utf-8")
+        argv = [*argv, "--body-file", str(body_file)]
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host="jira.example.com").mock(return_value=httpx.Response(500))
+        result = runner.invoke(app, ["--format", fmt, *argv])
+
+    assert result.exit_code == ExitCode.VALIDATION, result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "Traceback" not in result.output
+    assert not route.called
+    if fmt == "json":
+        error = json.loads(result.stdout)["error"]
+        assert error["message"] == "Markdown could not be converted to Jira wiki markup"
+        assert "{code}" in error["hint"]

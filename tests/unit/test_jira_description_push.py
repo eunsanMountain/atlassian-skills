@@ -672,3 +672,12 @@ def test_a_real_push_says_it_too_because_the_receipt_is_what_gets_kept(tmp_path:
     assert issue.puts == 1
     assert result["concurrency"]["guarantee"] == "best_effort"
     assert result["concurrency"]["server_conditional_write"] is False
+
+
+def test_a_code_literal_jira_cannot_carry_is_refused_before_any_proof() -> None:
+    """Control: the converter now raises for `{code}` inside a code block; the push names it."""
+
+    with pytest.raises(ValidationError) as exc_info:
+        description_push.build_candidate("```\nend {code} here\n```\n")
+
+    assert exc_info.value.context == {"reason": "candidate_conversion_failed", "detail": "ConversionError"}
