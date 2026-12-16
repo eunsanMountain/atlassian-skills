@@ -95,6 +95,20 @@ def test_token_with_inner_whitespace_or_control_is_refused(token: str, monkeypat
     assert "vault locked" not in info.value.message
 
 
+@pytest.mark.parametrize("password", [" lead and trail ", "in ner\tpass", "ünï cödé!"])
+def test_basic_password_is_kept_as_given(password: str) -> None:
+    credential = resolve_credential("corp", "jira", Profile(), cli_token=password, cli_user="u", cli_auth="basic")
+    assert credential.token == password
+
+
+@pytest.mark.parametrize("password", ["secret123\n", "secret123\r", "sec\x00ret123"])
+def test_basic_password_with_a_line_break_or_nul_is_refused(password: str) -> None:
+    with pytest.raises(AuthError) as info:
+        resolve_credential("corp", "jira", Profile(), cli_token=password, cli_user="u", cli_auth="basic")
+    assert "secret" not in info.value.message and "ret123" not in info.value.message
+    assert "ret123" not in (info.value.hint or "")
+
+
 # ---------------------------------------------------------------------------
 # Verbose (-vv) output
 # ---------------------------------------------------------------------------

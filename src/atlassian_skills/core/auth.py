@@ -118,8 +118,9 @@ def resolve_credential(
 
     env_token = get_env_token(profile_name, product)
     token = cli_token or env_token
-    if token:
+    if token and method == "pat":
         # A CRLF-terminated .env file or `export TOKEN=$(cat file)` leaves surrounding whitespace.
+        # Only for a PAT: a Basic password may begin or end with a space and is used as given.
         token = token.strip()
 
     if not token and profile.storage in ("keyring", "command"):
@@ -132,7 +133,15 @@ def resolve_credential(
             hint=f"export {env_key}=<your-token>",
         )
 
-    if any(character.isspace() or not character.isprintable() for character in token):
+    if method == "basic":
+        # A password may hold any character a header can carry; a line break or NUL
+        # cannot be sent and usually means a warning line was captured with it. Not echoed.
+        if any(character in "\r\n\x00" for character in token):
+            raise AuthError(
+                f"The password for profile '{profile_name}', product '{product}' contains a line break or NUL.",
+                hint="Check that the password source prints only the password.",
+            )
+    elif any(character.isspace() or not character.isprintable() for character in token):
         # The value is never echoed: a credential command that printed a warning line
         # before the token would otherwise put the token into the error.
         raise AuthError(
