@@ -185,7 +185,10 @@ class JiraClient(BaseClient):
         return SearchResult.model_validate(data)
 
     def get_transitions(self, key: str) -> list[Transition]:
-        data = self.get(f"/rest/api/2/issue/{path_segment(key)}/transitions").json()
+        """Transitions available now, with each one's screen fields (required flag, allowed values)."""
+        data = self.get(
+            f"/rest/api/2/issue/{path_segment(key)}/transitions", params={"expand": "transitions.fields"}
+        ).json()
         # Real API: {"transitions": [...]}; fixture / some endpoints: plain list
         items: list[Any] = data if isinstance(data, list) else data.get("transitions", [])
         return [Transition.model_validate(t) for t in items]

@@ -150,12 +150,38 @@ class SearchResult(BaseModel):
     issues: list[Issue] = Field(default_factory=list)
 
 
+class TransitionFieldValue(BaseModel):
+    """One allowed value of a transition screen field: its id and its label (`name`, else `value`)."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    id: str | None = None
+    name: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _label(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            label = data.get("name", data.get("value"))
+            return {"id": None if data.get("id") is None else str(data["id"]), "name": label}
+        return data
+
+
+class TransitionField(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    name: str | None = None
+    required: bool = False
+    allowed_values: list[TransitionFieldValue] = Field(default_factory=list, alias="allowedValues")
+
+
 class Transition(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     id: int
     name: str
     to_status: Status | None = Field(default=None, alias="to")
+    fields: dict[str, TransitionField] = Field(default_factory=dict)
 
 
 class FieldSchema(BaseModel):

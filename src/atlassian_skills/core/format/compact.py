@@ -134,7 +134,14 @@ def _format_confluence_search_result(result: ConfluenceSearchResult) -> str:
 def _format_transition(transition: Transition) -> str:
     """Format a Jira Transition as a compact one-liner."""
     to_status = transition.to_status.name if transition.to_status else ""
-    return f"{transition.id} | {transition.name} | {to_status}"
+    line = f"{transition.id} | {_one_line(transition.name)} | {_one_line(to_status)}"
+    required = []
+    for field_id, field in transition.fields.items():
+        if not field.required:
+            continue
+        values = ",".join(_one_line(v.name if v.name is not None else v.id) for v in field.allowed_values)
+        required.append(f"{_one_line(field_id)}={values}" if values else _one_line(field_id))
+    return f"{line} | required: {'; '.join(required)}" if required else line
 
 
 def _format_watcher_list(watchers: WatcherList) -> str:
