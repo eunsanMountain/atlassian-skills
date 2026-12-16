@@ -577,3 +577,24 @@ def test_copy_page_reuploads_with_the_source_attachment_media_type() -> None:
 
     assert result["status"] == "copied"
     assert [item["media_type"] for item in client.uploaded] == ["application/vnd.jgraph.mxfile"]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    ["image/png\r\nX-Injected: 1", "image/png; charset=binary", "image png", "image/", "/png", ""],
+)
+def test_copy_page_lets_the_upload_guess_when_the_stored_media_type_is_not_a_plain_token(stored: str) -> None:
+    client = FakeCopyClient()
+    client.source_media_type = stored
+
+    result = copy_page(
+        client,
+        client.source_id,
+        destination_parent_id=client.parent_id,
+        destination_space="DST",
+        title="Copied title",
+        include_attachments=True,
+    )
+
+    assert result["status"] == "copied"
+    assert [item["media_type"] for item in client.uploaded] == [None]

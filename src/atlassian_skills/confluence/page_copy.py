@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import re
 import tempfile
 from contextlib import suppress
 from dataclasses import dataclass
@@ -17,6 +18,16 @@ from atlassian_skills.core.errors import AtlasError, ConflictError, ValidationEr
 
 DEFAULT_MAX_COPY_ATTACHMENT_BYTES = 1024 * 1024 * 1024
 DEFAULT_MAX_COPY_ATTACHMENTS = 1_000
+
+#: A bare `type/subtype` of RFC 9110 tokens. The stored media type is server text and
+#: becomes a multipart header; anything else (parameters, spaces, line breaks) is dropped
+#: and the upload guesses the type instead.
+_MEDIA_TYPE_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+
+def _plain_media_type(value: str | None) -> str | None:
+    return value if value is not None and _MEDIA_TYPE_RE.fullmatch(value) else None
+
 
 _NOT_COPIED = [
     "history",
@@ -518,7 +529,7 @@ def copy_page(
                             attachment_comment,
                             filename=item.attachment.title,
                             source_stream=source_stream,
-                            media_type=item.attachment.media_type,
+                            media_type=_plain_media_type(item.attachment.media_type),
                         )
                 page_evidence, attachment_evidence = _verify_target(
                     client,
