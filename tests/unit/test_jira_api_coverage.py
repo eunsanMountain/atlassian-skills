@@ -140,5 +140,97 @@ def test_issue_transitions_compact_lists_required_fields_with_values(cli_env: No
     assert "comment" not in result.output
 
 
+# ---------------------------------------------------------------------------
+# field options: per-project create-meta, older endpoint only where it is missing
+# ---------------------------------------------------------------------------
+
+_ISSUETYPES = {
+    "startAt": 0,
+    "maxResults": 50,
+    "total": 2,
+    "isLast": True,
+    "values": [{"id": "10001", "name": "Task"}, {"id": "10004", "name": "Bug"}],
+}
+
+
+@respx.mock
+def test_field_options_use_per_project_createmeta_and_page_through_fields(client: JiraClient) -> None:
+    respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes").mock(
+        return_value=httpx.Response(200, json=_ISSUETYPES)
+    )
+
+    def fields_page(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params.get("startAt", "0"))
+        pages = {
+            0: [{"fieldId": "summary", "required": True, "name": "Summary"}],
+            1: [
+                {
+                    "fieldId": "priority",
+                    "required": False,
+                    "name": "Priority",
+                    "allowedValues": [{"id": "1", "name": "Highest"}, {"id": "3", "name": "Medium"}],
+                }
+            ],
+        }
+        return httpx.Response(
+            200, json={"startAt": start, "maxResults": 1, "total": 2, "isLast": start >= 1, "values": pages[start]}
+        )
+
+    fields_route = respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes/10004").mock(
+        side_effect=fields_page
+    )
+    legacy = respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta")
+
+    options = client.get_field_options("priority", "PROJ", "bug")
+
+    assert [o["name"] for o in options] == ["Highest", "Medium"]
+    assert fields_route.call_count == 2
+    assert legacy.call_count == 0
+
+
+@respx.mock
+def test_field_options_fall_back_to_legacy_createmeta_on_404(client: JiraClient) -> None:
+    respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes").mock(
+        return_value=httpx.Response(404, json={"errorMessages": ["null for uri"]})
+    )
+    legacy = respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "projects": [
+                    {
+                        "key": "PROJ",
+                        "issuetypes": [
+                            {"name": "Bug", "fields": {"priority": {"allowedValues": [{"id": "1", "name": "Highest"}]}}}
+                        ],
+                    }
+                ]
+            },
+        )
+    )
+
+    options = client.get_field_options("priority", "PROJ", "Bug")
+
+    assert [o["name"] for o in options] == ["Highest"]
+    assert legacy.calls[0].request.url.params["issuetypeNames"] == "Bug"
+
+
+@respx.mock
+def test_field_options_refuse_an_issue_type_name_the_project_has_twice(client: JiraClient) -> None:
+    from atlassian_skills.core.errors import ValidationError
+
+    respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes").mock(
+        return_value=httpx.Response(
+            200,
+            json={"total": 2, "values": [{"id": "1", "name": "Bug"}, {"id": "2", "name": "bug"}]},
+        )
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        client.get_field_options("priority", "PROJ", "Bug")
+
+    assert excinfo.value.context == {"reason": "issuetype_name_ambiguous", "issuetype_ids": ["1", "2"]}
+
+
 def _json(route: respx.Route, index: int = 0) -> Any:
     return json.loads(route.calls[index].request.content)

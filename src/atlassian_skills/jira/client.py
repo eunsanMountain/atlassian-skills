@@ -12,7 +12,7 @@ from atlassian_skills.core.attachment_io import (
 )
 from atlassian_skills.core.auth import Credential
 from atlassian_skills.core.client import BaseClient, numeric_path_segment, path_segment
-from atlassian_skills.core.errors import AtlasError, ValidationError
+from atlassian_skills.core.errors import AtlasError, NotFoundError, ValidationError
 from atlassian_skills.core.pagination import collect_all, paginate_offset
 from atlassian_skills.jira.models import (
     Board,
@@ -211,6 +211,46 @@ class JiraClient(BaseClient):
         project_key: str,
         issue_type: str,
     ) -> list[dict[str, Any]]:
+        """Allowed values of `field_id` on the create screen of `project_key`/`issue_type`.
+
+        Uses the per-project create-meta endpoints (`/issue/createmeta/{project}/issuetypes`
+        and `.../issuetypes/{id}`), which newer Jira Server/DC versions keep after retiring
+        `/issue/createmeta?projectKeys=...`. A server without them (404) gets the older call.
+        """
+        types_path = f"/rest/api/2/issue/createmeta/{path_segment(project_key)}/issuetypes"
+        try:
+            issue_types = self._createmeta_values(types_path)
+        except NotFoundError:
+            return self._get_field_options_legacy(field_id, project_key, issue_type)
+        type_ids = [
+            str(it["id"])
+            for it in issue_types
+            if isinstance(it.get("name"), str)
+            and it["name"].casefold() == issue_type.casefold()
+            and it.get("id") is not None
+        ]
+        if not type_ids:
+            return []
+        if len(type_ids) > 1:
+            raise ValidationError(
+                f"{project_key} has more than one issue type named {issue_type!r}",
+                context={"reason": "issuetype_name_ambiguous", "issuetype_ids": type_ids},
+            )
+        for field in self._createmeta_values(f"{types_path}/{path_segment(type_ids[0])}"):
+            if field.get("fieldId") == field_id:
+                values = field.get("allowedValues", [])
+                return values if isinstance(values, list) else []
+        return []
+
+    def _createmeta_values(self, path: str) -> list[dict[str, Any]]:
+        def fetch(start_at: int, _page_size: int) -> dict[str, Any]:
+            data = self.get(path, params={"startAt": start_at}).json()
+            return data if isinstance(data, dict) else {}
+
+        values = collect_all(paginate_offset(fetch, items_key="values"), items_key="values")
+        return [value for value in values if isinstance(value, dict)]
+
+    def _get_field_options_legacy(self, field_id: str, project_key: str, issue_type: str) -> list[dict[str, Any]]:
         data = self.get(
             "/rest/api/2/issue/createmeta",
             params={

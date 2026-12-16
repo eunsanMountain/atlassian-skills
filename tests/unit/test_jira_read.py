@@ -761,6 +761,8 @@ def test_get_field_options_returns_allowed_values(client: JiraClient) -> None:
             }
         ]
     }
+    # A server without the per-project create-meta endpoints answers with the older one.
+    respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes").mock(return_value=httpx.Response(404))
     respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=createmeta))
 
     options = client.get_field_options("priority", "PROJ", "Bug")
@@ -779,6 +781,8 @@ def test_get_field_options_field_not_found_returns_empty(client: JiraClient) -> 
             }
         ]
     }
+    # A server without the per-project create-meta endpoints answers with the older one.
+    respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta/PROJ/issuetypes").mock(return_value=httpx.Response(404))
     respx.get(f"{BASE_URL}/rest/api/2/issue/createmeta").mock(return_value=httpx.Response(200, json=createmeta))
 
     options = client.get_field_options("nonexistent_field", "PROJ", "Task")
