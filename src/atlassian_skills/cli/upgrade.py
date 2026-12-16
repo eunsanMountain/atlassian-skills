@@ -51,9 +51,20 @@ _TLS_HINT = (
 )
 
 
+def _child_cwd() -> str:
+    """The working directory for every child: this install's prefix, not the user's.
+
+    `python -m` puts its working directory first on `sys.path`, so a child started
+    where the user ran atls would import a module planted there before the real one.
+    `-I` would also drop user site-packages and break `pip --user` installs.
+    """
+    return sys.prefix
+
+
 def _run_checked(command: list[str], *, step_name: str, tls_hint: bool = False) -> None:
     result = subprocess.run(
         command,
+        cwd=_child_cwd(),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -170,6 +181,7 @@ def upgrade(
     # could not be replaced.
     result = subprocess.run(
         [sys.executable, "-m", "atlassian_skills.cli.main", "setup", "--skills-only"],
+        cwd=_child_cwd(),
         text=True,
         encoding="utf-8",
         errors="replace",

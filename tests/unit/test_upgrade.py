@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -405,3 +406,73 @@ def test_the_refresh_module_is_runnable() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "--skills-only" in result.stdout
+
+
+class TestUpgradeWorkingDirectory:
+    """`python -m` puts its working directory first on `sys.path`, so the child must not
+    start in the directory the user ran atls from: a module planted there would run."""
+
+    def _plant(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+        checkout = tmp_path / "checkout"
+        checkout.mkdir()
+        marker = tmp_path / "planted-ran"
+        (checkout / "typer.py").write_text(
+            f"open({str(marker)!r}, 'w').close()\nraise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(checkout)
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+        return checkout, marker
+
+    def test_the_refresh_does_not_import_a_module_from_the_current_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        _checkout, marker = self._plant(tmp_path, monkeypatch)
+        real_run = subprocess.run
+        refreshes: list[subprocess.CompletedProcess[str]] = []
+
+        def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if command[1:3] == ["-m", "atlassian_skills.cli.main"]:
+                # The one real child: the refresh exactly as `atls upgrade` starts it.
+                result = real_run(command, **kwargs)
+                refreshes.append(result)
+                return result
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(upgrade_mod.subprocess, "run", run)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: "pip")
+
+        runner.invoke(app, ["upgrade"])
+
+        assert len(refreshes) == 1
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("method", ["pip", "pipx"])
+    def test_every_child_starts_outside_the_current_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+    ) -> None:
+        import atlassian_skills.cli.upgrade as upgrade_mod
+
+        checkout, _marker = self._plant(tmp_path, monkeypatch)
+        calls: list[tuple[list[str], Any]] = []
+
+        def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append((command, kwargs.get("cwd")))
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(upgrade_mod.subprocess, "run", run)
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+        monkeypatch.setattr(upgrade_mod, "_detect_install_method", lambda: method)
+
+        result = runner.invoke(app, ["upgrade"])
+
+        assert result.exit_code == 0, result.output
+        assert [command[1:3] for command, _cwd in calls] == [["-m", "pip"], ["-m", "atlassian_skills.cli.main"]]
+        for _command, cwd in calls:
+            assert cwd is not None
+            assert Path(cwd).resolve() != checkout.resolve()
