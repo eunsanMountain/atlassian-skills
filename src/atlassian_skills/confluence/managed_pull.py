@@ -151,6 +151,19 @@ def _detached_portable_asset_dir(output_path: Path, *, page_id: str, site: str) 
     return output_path.with_name(f".atls-detached-{identity}.assets")
 
 
+def _default_asset_dir(output_path: Path) -> Path:
+    return output_path.with_name(f"{output_path.stem}.assets")
+
+
+def pull_asset_directories(output_path: Path, *, page_id: str, site: str) -> tuple[Path, Path]:
+    """The directories a pull without `--asset-dir` writes this document's attachments into.
+
+    A push cannot know a pull's `--asset-dir`: the manifest does not record it.
+    """
+
+    return _default_asset_dir(output_path), _detached_portable_asset_dir(output_path, page_id=page_id, site=site)
+
+
 def in_place_edit_guidance(prediction: str, codes: tuple[str, ...]) -> dict[str, Any] | None:
     """Value-free guidance for a pre-computed in-place edit prediction, or ``None``.
 
@@ -497,7 +510,7 @@ def prepare_portable_pull(
             hint="Use a subdirectory, such as the default <name>.assets beside the file.",
             context={"reason": "asset_directory_is_document_directory"},
         )
-    effective_asset_dir = asset_dir or output_path.with_name(f"{output_path.stem}.assets")
+    effective_asset_dir = asset_dir or _default_asset_dir(output_path)
 
     page = page if page is not None else client.get_page(page_id)
     storage = page.body_storage or ""
@@ -775,5 +788,6 @@ __all__ = [
     "PreparedPortablePull",
     "prepare_portable_pull",
     "publish_portable_pulls",
+    "pull_asset_directories",
     "resolve_managed_asset_path",
 ]

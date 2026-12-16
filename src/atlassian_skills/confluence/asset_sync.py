@@ -20,6 +20,7 @@ from cfxmark.parsers.md import parse_md
 
 from atlassian_skills.confluence import local_assets
 from atlassian_skills.confluence.managed_operation import ManagedAssetOperation, attachment_inventory_sha256
+from atlassian_skills.core.attachment_io import safe_attachment_filename
 from atlassian_skills.core.errors import ValidationError
 from atlassian_skills.core.file_identity import inspect_file_identity
 from atlassian_skills.core.managed_file import resolve_managed_asset_path
@@ -485,6 +486,32 @@ def unpulled_reference_refusal(reference: str, local_path: Path, remote_filename
     return None
 
 
+def is_pull_written_path(
+    local_path: Path,
+    remote_name: str,
+    remote_id: str | None,
+    pull_asset_dirs: Iterable[Path],
+    *,
+    attachment_count: int,
+) -> bool:
+    """Whether a managed pull writes this attachment at this local path.
+
+    A pull writes into its asset directories under `safe_attachment_filename`, numbered by
+    `allocate_attachment_filename` when names collide. Asset records and receipts are text in
+    the managed file, so the path they name counts as the pull's only when it is this layout.
+    """
+
+    if remote_id is None:
+        return False
+    safe_name = safe_attachment_filename(remote_name, remote_id)
+    original = PurePosixPath(safe_name)
+    names = {safe_name, *(f"{original.stem} ({number}){original.suffix}" for number in range(2, attachment_count + 1))}
+    target = local_path.resolve(strict=False)
+    return target.name in names and any(
+        target.parent == directory.resolve(strict=False) for directory in pull_asset_dirs
+    )
+
+
 def build_asset_plan(
     *,
     managed_path: Path,
@@ -492,10 +519,16 @@ def build_asset_plan(
     baselines: Iterable[AssetBaseline],
     remote: Iterable[RemoteAttachmentSnapshot],
     reference_remote_names: dict[str, str] | None = None,
+    pull_asset_dirs: Iterable[Path] = (),
 ) -> AssetPlan:
-    """Classify referenced binaries without filename-only identity guesses."""
+    """Classify referenced binaries without filename-only identity guesses.
+
+    `pull_asset_dirs` are the directories the pull writes this document's attachments into;
+    an upload from anywhere else is checked and asked about like a new file.
+    """
 
     baseline_items = tuple(baselines)
+    pull_dirs = tuple(pull_asset_dirs)
     remote_items = tuple(remote)
     baseline_by_path = {item.local_path.resolve(strict=False): item for item in baseline_items}
     baseline_by_name: dict[str, list[AssetBaseline]] = {}
@@ -524,14 +557,19 @@ def build_asset_plan(
             )
             continue
         baseline = baseline_by_path.get(local_path)
-        # Found by its attachment marker rather than by the file the pull wrote: the bytes
-        # come from another local path, so they are checked and asked about like a new file.
-        relocated = False
         if baseline is None and reference in (reference_remote_names or {}):
             candidates = baseline_by_name.get(remote_filename, [])
             if len(candidates) == 1:
                 baseline = candidates[0]
-                relocated = True
+        # The baseline is found through records in the managed file, which do not say where
+        # the pull wrote: bytes from any other path are checked and asked about like a new file.
+        relocated = baseline is not None and not is_pull_written_path(
+            local_path,
+            baseline.filename,
+            baseline.attachment_id,
+            pull_dirs,
+            attachment_count=len(baseline_items),
+        )
         if baseline is not None:
             referenced_baselines.add(baseline.local_path.resolve(strict=False))
         if baseline is not None and baseline.reference_state == "remote_only":
@@ -941,6 +979,7 @@ __all__ = [
     "attachment_filename_map",
     "bind_managed_attachment_markdown",
     "build_asset_plan",
+    "is_pull_written_path",
     "confirm_managed_create_response",
     "file_sha256",
     "extract_managed_asset_references",

@@ -21,6 +21,7 @@ from atlassian_skills.confluence.asset_sync import (
     bind_managed_attachment_markdown,
     build_asset_plan,
     extract_managed_asset_references,
+    is_pull_written_path,
     rewrite_attachment_artifact,
     snapshot_remote_attachments,
     unpulled_reference_refusal,
@@ -36,6 +37,7 @@ from atlassian_skills.confluence.managed_operation import (
     ManagedOperation,
     attachment_inventory_sha256,
 )
+from atlassian_skills.confluence.managed_pull import pull_asset_directories
 from atlassian_skills.confluence.preservation import ragged_protected_table_paths
 from atlassian_skills.confluence.proof_mootness import Mootness, assess_proof_mootness
 from atlassian_skills.confluence.sidecar import read_authority
@@ -389,6 +391,8 @@ def _asset_plan(
     managed_path: Path,
     markdown: str,
     records: tuple[ManagedAssetRecord, ...],
+    *,
+    site: str,
 ) -> tuple[tuple[ManagedAssetPlanItem, ...], str, bool]:
     try:
         references = extract_managed_asset_references(markdown)
@@ -417,6 +421,7 @@ def _asset_plan(
         baselines=baselines,
         remote=remote,
         reference_remote_names={reference.local_reference: reference.remote_filename for reference in references},
+        pull_asset_dirs=pull_asset_directories(managed_path, page_id=page_id, site=site),
     )
     conflicts = plan.conflicts
     if conflicts:
@@ -566,16 +571,31 @@ def rebuild_managed_asset_plan(
     managed_text: str | None = None,
 ) -> tuple[tuple[ManagedAssetPlanItem, ...], str, bool]:
     items: list[ManagedAssetPlanItem] = []
-    pulled_paths = _receipts_name_pulled_paths(managed_text, assets)
+    pull_dirs: tuple[Path, ...] = ()
+    attachment_count = len(assets)
+    if managed_text is not None and _receipts_name_pulled_paths(managed_text, assets):
+        manifest = parse_managed_manifest(managed_text)
+        pull_dirs = pull_asset_directories(managed_path, page_id=manifest.page, site=manifest.site)
+        attachment_count += len(extract_asset_records(managed_text))
     for asset in assets:
         local_path = resolve_managed_asset_path(managed_path, asset.src)
         local_file_identity: str | None = None
         if asset.materialization == "local" and (
-            asset.action == "create" or (asset.action == "update" and not pulled_paths)
+            asset.action == "create"
+            or (
+                asset.action == "update"
+                and not is_pull_written_path(
+                    local_path,
+                    asset.remote_name,
+                    asset.baseline_id,
+                    pull_dirs,
+                    attachment_count=attachment_count,
+                )
+            )
         ):
             # A create always names a file the pull did not write, and an update may name one;
-            # the receipt is local text, so the rules the plan applied are applied again rather
-            # than trusted.
+            # the receipt and the manifest are local text, so the rules the plan applied are
+            # applied again rather than trusted, unless the path is the pull's own layout.
             refusal = unpulled_reference_refusal(asset.src, local_path, asset.remote_name)
             if refusal is None and local_path.is_file() and local_path.lstat().st_size > local_assets.MAX_BYTES:
                 refusal = "local_asset_too_large"
@@ -1303,6 +1323,7 @@ def build_managed_preflight(
             managed_path,
             document.content,
             records,
+            site=site,
         )
     else:
         if any(asset.operation_id != recovery_operation.operation_id for asset in recovery_assets):

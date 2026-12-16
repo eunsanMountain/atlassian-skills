@@ -346,6 +346,69 @@ def test_a_pulled_image_edited_in_place_needs_no_consent(server: FakePage, tmp_p
     assert [item["action"] for item in dry["assets"]["items"]] == ["update"]
 
 
+def _repoint_image_and_record(managed: Path, target: str) -> None:
+    """Change the visible path of the pulled image and the path its asset record names."""
+
+    text = managed.read_text(encoding="utf-8")
+    edited = text.replace("](page.assets/diagram.png)", f"]({target})")
+    edited = edited.replace("src=page.assets/diagram.png ", f"src={target} ")
+    assert edited.count(target) == 2, edited
+    managed.write_text(edited, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("target", "data", "asset_reason"),
+    [
+        (".env", b"TOKEN=secret\n", "local_asset_hidden_path"),
+        (".git/config", b"[remote]\n", "local_asset_hidden_path"),
+        ("notes.txt", b"not an image\n", "local_asset_media_type"),
+    ],
+)
+def test_a_pulled_image_whose_record_is_repointed_at_another_file_is_refused(
+    server: FakePage, tmp_path: Path, target: str, data: bytes, asset_reason: str
+) -> None:
+    """The asset record is text in the managed file, so its path is not where the pull wrote."""
+
+    managed = _pull_with_image(server, tmp_path)
+    (managed.parent / target).parent.mkdir(parents=True, exist_ok=True)
+    (managed.parent / target).write_bytes(data)
+    _repoint_image_and_record(managed, target)
+
+    code, dry = _invoke("push", PAGE_ID, "--md-file", str(managed), "--dry-run")
+    assert code != 0, dry
+    assert dry["error"]["context"]["asset_reason"] == asset_reason
+
+    code, payload = _invoke("push", PAGE_ID, "--md-file", str(managed))
+    assert code != 0, payload
+    assert server.uploads == []
+    assert server.puts == 0
+
+
+@pytest.mark.parametrize("target", ["other.png", "page.assets/other.png"])
+def test_a_pulled_image_whose_record_is_repointed_at_another_image_needs_consent(
+    server: FakePage, tmp_path: Path, target: str
+) -> None:
+    """Another image, beside the file or in its asset directory, is not the file the pull wrote."""
+
+    managed = _pull_with_image(server, tmp_path)
+    other = PNG + b"\x00"
+    (managed.parent / target).write_bytes(other)
+    _repoint_image_and_record(managed, target)
+
+    code, dry = _invoke("push", PAGE_ID, "--md-file", str(managed), "--dry-run")
+    assert code == 0, dry
+    assert dry["consent_required"] is True
+    assert dry["assets"]["consent_required"] is True
+    [updated] = [item for item in dry["assets"]["items"] if item["action"] == "update"]
+    assert updated["reason"] == "asset_not_in_pull"
+
+    code, refused = _invoke("push", PAGE_ID, "--md-file", str(managed))
+    assert code == 7, refused
+    assert refused["error"]["context"]["reason"] == "migration_consent_required"
+    assert server.uploads == []
+    assert server.puts == 0
+
+
 @pytest.mark.parametrize(
     ("src", "data", "reason"),
     [
@@ -472,10 +535,18 @@ def test_recovery_reapplies_the_upload_rules_to_an_update_receipt_off_the_pulled
     assert caught.value.context["reason"] == reason
 
 
-@pytest.mark.parametrize(
-    "pulled_src",
-    ["page.assets/diagram.png", ".atls-detached-0123.assets/diagram.png"],
-)
+def _detached_dir() -> str:
+    """The hidden directory a pull writes this page's attachments without a Markdown anchor into."""
+
+    import hashlib
+
+    from atlassian_skills.core.site_identity import site_fingerprint
+
+    identity = hashlib.sha256(site_fingerprint(BASE).encode() + b"\0" + PAGE_ID.encode()).hexdigest()
+    return f".atls-detached-{identity}.assets"
+
+
+@pytest.mark.parametrize("pulled_src", ["page.assets/diagram.png", "<detached>/diagram.png"])
 def test_recovery_accepts_an_update_receipt_at_the_pulled_path(
     server: FakePage, tmp_path: Path, pulled_src: str
 ) -> None:
@@ -483,11 +554,36 @@ def test_recovery_accepts_an_update_receipt_at_the_pulled_path(
 
     from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
 
+    pulled_src = pulled_src.replace("<detached>", _detached_dir())
     managed, receipt, pending = _pending_update(
         server, tmp_path, pulled_src=pulled_src, receipt_src=pulled_src, data=PNG + b"\x00"
     )
     [item], _digest, dirty = rebuild_managed_asset_plan(managed, (receipt,), managed_text=pending)
     assert item.action == "update" and dirty
+
+
+@pytest.mark.parametrize(
+    ("forged_src", "data", "reason"),
+    [
+        (".env", b"TOKEN=secret\n", "local_asset_hidden_path"),
+        (".atls-detached-0123.assets/diagram.png", PNG + b"\x00", "local_asset_hidden_path"),
+        ("notes.txt", b"not an image\n", "local_asset_media_type"),
+    ],
+)
+def test_recovery_reapplies_the_upload_rules_when_the_record_and_manifest_name_another_file(
+    server: FakePage, tmp_path: Path, forged_src: str, data: bytes, reason: str
+) -> None:
+    """The asset record and the manifest's asset hash are text in the managed file too."""
+
+    from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
+    from atlassian_skills.core.errors import ValidationError
+
+    managed, receipt, pending = _pending_update(
+        server, tmp_path, pulled_src=forged_src, receipt_src=forged_src, data=data
+    )
+    with pytest.raises(ValidationError) as caught:
+        rebuild_managed_asset_plan(managed, (receipt,), managed_text=pending)
+    assert caught.value.context["reason"] == reason
 
 
 def test_a_managed_pull_refuses_an_html_page_served_for_an_image(server: FakePage, tmp_path: Path) -> None:
