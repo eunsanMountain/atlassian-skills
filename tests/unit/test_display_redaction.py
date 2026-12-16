@@ -101,6 +101,33 @@ def test_basic_password_is_kept_as_given(password: str) -> None:
     assert credential.token == password
 
 
+@pytest.mark.parametrize(("value", "password"), [(" pass word \r\n", " pass word "), ("\tpw \n", "\tpw ")])
+def test_basic_env_password_loses_only_its_line_end(value: str, password: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATLS_CORP_JIRA_TOKEN", value)
+    monkeypatch.setenv("ATLS_CORP_JIRA_AUTH", "basic")
+    monkeypatch.setenv("ATLS_CORP_JIRA_USER", "u")
+    assert resolve_credential("corp", "jira", Profile()).token == password
+
+
+@pytest.mark.parametrize(
+    ("method", "stdout", "token"),
+    [("basic", " pass word \r\n", " pass word "), ("basic", "pw\n", "pw"), ("pat", "  abc123  \n", "abc123")],
+)
+def test_command_output_loses_only_its_line_end_for_a_basic_password(
+    method: str, stdout: str, token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    monkeypatch.delenv("ATLS_CORP_JIRA_TOKEN", raising=False)
+    monkeypatch.delenv("JIRA_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setenv("ATLS_CORP_JIRA_AUTH", method)
+    monkeypatch.setenv("ATLS_CORP_JIRA_USER", "u")
+    completed = subprocess.CompletedProcess(args="get-secret", returncode=0, stdout=stdout, stderr="")
+    monkeypatch.setattr("atlassian_skills.core.auth.subprocess.run", lambda *args, **kwargs: completed)
+    profile = Profile(storage="command", credential_command="get-secret")
+    assert resolve_credential("corp", "jira", profile).token == token
+
+
 @pytest.mark.parametrize("password", ["secret123\n", "secret123\r", "sec\x00ret123"])
 def test_basic_password_with_a_line_break_or_nul_is_refused(password: str) -> None:
     with pytest.raises(AuthError) as info:

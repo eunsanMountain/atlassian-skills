@@ -29,7 +29,14 @@ class Credential:
         return {"Authorization": f"Basic {encoded}"}
 
 
-def _resolve_token_from_provider(profile_name: str, product: str, profile: Profile) -> str | None:
+def _drop_line_end(value: str) -> str:
+    """Remove one trailing line break: a Basic password may begin or end with other whitespace."""
+    return value.removesuffix("\n").removesuffix("\r") if value.endswith("\n") else value
+
+
+def _resolve_token_from_provider(
+    profile_name: str, product: str, profile: Profile, method: Literal["pat", "basic"]
+) -> str | None:
     """Resolve token via keyring or shell command, based on profile.storage."""
     if profile.storage == "keyring":
         try:
@@ -82,7 +89,7 @@ def _resolve_token_from_provider(profile_name: str, product: str, profile: Profi
                 f"credential command exited {result.returncode} for profile '{profile_name}', product '{product}'.",
                 hint="Run the configured credential provider manually in a secure terminal and verify its exit status.",
             )
-        return result.stdout.strip() or None
+        return (result.stdout.strip() if method == "pat" else _drop_line_end(result.stdout)) or None
 
     return None
 
@@ -117,14 +124,16 @@ def resolve_credential(
     method: Literal["pat", "basic"] = "basic" if raw_method == "basic" else "pat"
 
     env_token = get_env_token(profile_name, product)
+    if env_token and method == "basic":
+        # A CRLF-terminated .env file leaves a line break; a Basic password may begin or end with a space.
+        env_token = _drop_line_end(env_token)
     token = cli_token or env_token
     if token and method == "pat":
         # A CRLF-terminated .env file or `export TOKEN=$(cat file)` leaves surrounding whitespace.
-        # Only for a PAT: a Basic password may begin or end with a space and is used as given.
         token = token.strip()
 
     if not token and profile.storage in ("keyring", "command"):
-        token = _resolve_token_from_provider(profile_name, product, profile)
+        token = _resolve_token_from_provider(profile_name, product, profile, method)
 
     if not token:
         env_key = f"ATLS_{profile_name.upper()}_{product.upper()}_TOKEN"
