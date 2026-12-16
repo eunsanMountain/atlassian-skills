@@ -479,10 +479,15 @@
           "classification": "added",
           "plan_ref": "0.5.0 write safety",
           "reason": "Opt-in preview: prints the method, URL and body the command would send and sends no request. Off by default, so the command behaves as before."
+        },
+        "epic_field_id": {
+          "change": "required: true -> false",
+          "classification": "changed",
+          "reason": "Optional: when omitted, the Epic Link field is found by its schema type (gh-epic-link), which unlike its display name is neither localized nor renamable. No such field, or more than one, is refused with a hint to pass the id."
         }
       },
       "plan_ref": "0.5.0 write safety",
-      "reason": "Gains an opt-in flag; every pre-existing parameter and default is untouched."
+      "reason": "Gains an opt-in flag, and the Epic Link field id becomes optional; passing it behaves as before."
     },
     "jira issue create": {
       "classification": "changed",

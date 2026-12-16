@@ -1728,7 +1728,9 @@ def epic_link(
     ctx: typer.Context,
     key: str = typer.Argument(..., help="Issue key to link"),
     epic_key: str = typer.Option(..., "--epic-key", help="Epic issue key"),
-    epic_field_id: str = typer.Option(..., "--epic-field-id", help="Epic link custom field ID"),
+    epic_field_id: str | None = typer.Option(
+        None, "--epic-field-id", help="Epic link custom field ID (default: the field of type gh-epic-link)"
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent"),
     format: str | None = typer.Option(None, "--format", help="Override output format (same as global atls --format)"),
 ) -> None:
@@ -1737,6 +1739,8 @@ def epic_link(
     fmt = _resolve_fmt(ctx.obj, format)
     try:
         client = _make_client(ctx.obj)
+        if epic_field_id is None:
+            epic_field_id = client.find_epic_link_field_id()
         if dry_run:
             typer.echo(
                 format_dry_run(

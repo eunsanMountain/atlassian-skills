@@ -286,5 +286,76 @@ def test_dev_info_compact_names_failed_application_types(cli_env: None) -> None:
     assert result.output.splitlines() == ["(no dev info)", "failed: GitLab/branch (404)"]
 
 
+# ---------------------------------------------------------------------------
+# epic link: find the Epic Link field by its schema when no id is given
+# ---------------------------------------------------------------------------
+
+_FIELDS = [
+    {"id": "summary", "name": "Summary", "custom": False, "schema": {"type": "string", "system": "summary"}},
+    {
+        "id": "customfield_10008",
+        "name": "에픽 링크",
+        "custom": True,
+        "schema": {"type": "any", "custom": "com.pyxis.greenhopper.jira:gh-epic-link", "customId": 10008},
+    },
+    {
+        "id": "customfield_10009",
+        "name": "Epic Name",
+        "custom": True,
+        "schema": {"type": "string", "custom": "com.pyxis.greenhopper.jira:gh-epic-label", "customId": 10009},
+    },
+]
+
+
+@respx.mock
+def test_epic_link_without_field_id_uses_the_gh_epic_link_field(cli_env: None) -> None:
+    respx.get(f"{BASE_URL}/rest/api/2/field").mock(return_value=httpx.Response(200, json=_FIELDS))
+    put = respx.put(f"{BASE_URL}/rest/api/2/issue/PROJ-2").mock(return_value=httpx.Response(204))
+
+    result = runner.invoke(app, ["jira", "epic", "link", "PROJ-2", "--epic-key", "PROJ-1"])
+
+    assert result.exit_code == 0, result.output
+    assert _json(put) == {"fields": {"customfield_10008": "PROJ-1"}}
+
+
+@respx.mock
+def test_epic_link_dry_run_previews_the_discovered_field(cli_env: None) -> None:
+    respx.get(f"{BASE_URL}/rest/api/2/field").mock(return_value=httpx.Response(200, json=_FIELDS))
+    put = respx.put(f"{BASE_URL}/rest/api/2/issue/PROJ-2")
+
+    result = runner.invoke(app, ["jira", "epic", "link", "PROJ-2", "--epic-key", "PROJ-1", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "customfield_10008" in result.output
+    assert put.call_count == 0
+
+
+@respx.mock
+def test_epic_link_with_field_id_does_not_look_it_up(cli_env: None) -> None:
+    """Control: an explicit id is used as given."""
+    fields = respx.get(f"{BASE_URL}/rest/api/2/field")
+    put = respx.put(f"{BASE_URL}/rest/api/2/issue/PROJ-2").mock(return_value=httpx.Response(204))
+
+    result = runner.invoke(
+        app, ["jira", "epic", "link", "PROJ-2", "--epic-key", "PROJ-1", "--epic-field-id", "customfield_1"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _json(put) == {"fields": {"customfield_1": "PROJ-1"}}
+    assert fields.call_count == 0
+
+
+@respx.mock
+def test_epic_link_without_an_epic_link_field_asks_for_the_id(cli_env: None) -> None:
+    respx.get(f"{BASE_URL}/rest/api/2/field").mock(return_value=httpx.Response(200, json=_FIELDS[:1]))
+    put = respx.put(f"{BASE_URL}/rest/api/2/issue/PROJ-2")
+
+    result = runner.invoke(app, ["jira", "epic", "link", "PROJ-2", "--epic-key", "PROJ-1"])
+
+    assert result.exit_code != 0
+    assert "--epic-field-id" in result.output
+    assert put.call_count == 0
+
+
 def _json(route: respx.Route, index: int = 0) -> Any:
     return json.loads(route.calls[index].request.content)

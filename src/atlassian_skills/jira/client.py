@@ -663,6 +663,35 @@ class JiraClient(BaseClient):
         """PUT /rest/api/2/issue/{key} — set epic link via customfield."""
         return self.update_issue(key, fields={epic_field_id: epic_key})
 
+    #: Jira Software's Epic Link custom field type. The field's display name is
+    #: localized and renamable; its schema type is not.
+    EPIC_LINK_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link"
+
+    def find_epic_link_field_id(self) -> str:
+        """The id of the Epic Link field, found by its schema type.
+
+        Raises ValidationError when the instance has no such field or more than one.
+        """
+        ids = [
+            field.id
+            for field in self.search_fields()
+            if field.field_schema is not None and field.field_schema.custom == self.EPIC_LINK_FIELD_TYPE
+        ]
+        if len(ids) == 1:
+            return ids[0]
+        hint = "Pass the Epic Link field id with --epic-field-id (see `atls jira field search epic`)."
+        if not ids:
+            raise ValidationError(
+                "No Epic Link field found on this Jira instance",
+                hint=hint,
+                context={"reason": "epic_link_field_not_found"},
+            )
+        raise ValidationError(
+            "More than one Epic Link field found on this Jira instance",
+            hint=hint,
+            context={"reason": "epic_link_field_ambiguous", "field_ids": ids},
+        )
+
     # ------------------------------------------------------------------
     # Watchers
     # ------------------------------------------------------------------
