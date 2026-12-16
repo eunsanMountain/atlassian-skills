@@ -1688,7 +1688,17 @@ def attachment_upload(
                 )
             )
             return
-        result = client.upload_attachment(page_id, path, comment=comment)
+        try:
+            result = client.upload_attachment(page_id, path, comment=comment)
+        except ValidationError as error:
+            # Server/DC refuses a create for a filename the page already holds; a new
+            # version goes through the attachment's own endpoint, which upload-batch uses.
+            if error.http_status == 400 and "same file name" in error.message.lower() and error.hint is None:
+                command = display_command(
+                    ["confluence", "attachment", "upload-batch", page_id, file, "--if-exists", "version"]
+                )
+                error.hint = f"The page already has an attachment with this name. To add a new version: {command}"
+            raise
         if fmt == OutputFormat.COMPACT:
             att_id = None
             if isinstance(result, dict):
