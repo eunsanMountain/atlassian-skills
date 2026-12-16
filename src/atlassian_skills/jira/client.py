@@ -10,7 +10,7 @@ from atlassian_skills.core.attachment_io import (
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import MAX_ATTACHMENT_DOWNLOAD_BYTES, BaseClient
+from atlassian_skills.core.client import BaseClient
 from atlassian_skills.core.errors import AtlasError, ValidationError
 from atlassian_skills.jira.models import (
     Board,
@@ -691,22 +691,20 @@ class JiraClient(BaseClient):
 
     def upload_attachment(self, key: str, file_path: str) -> dict[str, Any]:
         """POST /rest/api/2/issue/{key}/attachments — multipart upload."""
-        import contextlib
+        import mimetypes
         from pathlib import Path
 
-        from atlassian_skills.core.errors import http_error_to_atlas
-
         p = Path(file_path)
-        url = f"{self.base_url}/rest/api/2/issue/{key}/attachments"
-        headers = {**self.credential.to_header(), "X-Atlassian-Token": "nocheck"}
+        # Jira stores the part's Content-Type as the attachment mimeType.
+        media_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         with open(p, "rb") as f:
-            files = {"file": (p.name, f, "application/octet-stream")}
-            resp = self._client.post(url, files=files, headers=headers)
-        if not resp.is_success:
-            body_text: str | None = None
-            with contextlib.suppress(Exception):
-                body_text = resp.text
-            raise http_error_to_atlas(resp.status_code, url, "POST", body_text)
+            resp = self.request(
+                "POST",
+                f"/rest/api/2/issue/{key}/attachments",
+                files={"file": (p.name, f, media_type)},
+                headers={"X-Atlassian-Token": "nocheck"},
+                retryable=False,
+            )
         result: dict[str, Any] = resp.json()
         return result
 
@@ -743,8 +741,8 @@ class JiraClient(BaseClient):
                     raise ValidationError(
                         f"Attachment {attachment.id} ({attachment.filename}) does not provide a content URL"
                     )
-                response = self.get(attachment.content, max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES)
-                batch.add(destination, response.content)
+                content = self.get_attachment_bytes(attachment.content, media_type=attachment.mime_type)
+                batch.add(destination, content)
                 paths.append(destination)
             batch.commit()
         except OSError as exc:

@@ -22,7 +22,7 @@ from atlassian_skills.core.attachment_io import (
     resolve_attachment_writer,
 )
 from atlassian_skills.core.auth import Credential
-from atlassian_skills.core.client import MAX_ATTACHMENT_DOWNLOAD_BYTES, BaseClient
+from atlassian_skills.core.client import BaseClient
 from atlassian_skills.core.errors import AtlasError, ValidationError
 from atlassian_skills.core.pagination import DEFAULT_MAX_PAGINATION_PAGES
 from atlassian_skills.jira.models import User
@@ -366,7 +366,7 @@ class ConfluenceClient(BaseClient):
                 from atlassian_skills.core.errors import NotFoundError
 
                 raise NotFoundError(f"No download link found for attachment {att_id}")
-        return self.get(download_link, max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES).content
+        return self.get_attachment_bytes(download_link)
 
     def download_all_attachments(self, page_id: str, output_dir: str | Path) -> list[Path]:
         """Download all attachments for a page to output_dir."""

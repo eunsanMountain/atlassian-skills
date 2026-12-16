@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from atlassian_skills import __version__
 from atlassian_skills.core.auth import Credential
 from atlassian_skills.core.errors import (
     CONNECTION_HINT,
@@ -42,7 +43,17 @@ _MAX_REDIRECTS = 5
 # the filename (/download/attachments/<id>/login.png, weblogin-diagram.png), so a
 # bare `"login" in path` check aborts legitimate downloads with a false auth error
 # and defeats the redirect-following this guard exists to protect.
-_LOGIN_PATH_RE = re.compile(r"/(?:do)?login(?:\.action|\.jsp)?(?:$|[/?])", re.IGNORECASE)
+# Jira also bounces an unauthenticated attachment request to the dashboard.
+_LOGIN_PATH_RE = re.compile(
+    r"/(?:(?:do)?login(?:\.action|\.jsp)?|secure/dashboard\.jspa)(?:$|[/?])",
+    re.IGNORECASE,
+)
+_LOGIN_FORM_MARKERS = (b'name="os_username"', b"name='os_username'")
+LOGIN_PAGE_HINT = (
+    "The server answered with its login page instead of the file. Some Server/DC instances "
+    "accept a personal access token on the REST API but not on attachment downloads; basic "
+    "auth (ATLS_<PROFILE>_<PRODUCT>_AUTH=basic with a username) may work there."
+)
 MAX_ATTACHMENT_DOWNLOAD_BYTES = 100 * 1024 * 1024
 MAX_API_RESPONSE_BYTES = 100 * 1024 * 1024
 MAX_ERROR_RESPONSE_BYTES = 64 * 1024
@@ -171,7 +182,9 @@ class BaseClient:
         self.max_retries = max_retries
         self.verbose = verbose
         try:
-            self._client = httpx.Client(timeout=timeout, verify=verify)
+            # An explicit agent: some WAFs answer the default python-httpx one with a 403
+            # that looks like an authentication failure.
+            self._client = httpx.Client(timeout=timeout, verify=verify, headers={"User-Agent": f"atls/{__version__}"})
         except OSError as error:  # ssl.SSLError is an OSError: a broken SSL_CERT_FILE/DIR lands here
             env_sources = [name for name in ("SSL_CERT_FILE", "SSL_CERT_DIR") if os.environ.get(name)]
             context: dict[str, Any] = {"reason": "invalid_trust_store"}
@@ -277,6 +290,15 @@ class BaseClient:
                         response = _read_bounded_response(streamed, response_limit)
                     else:
                         response = _read_error_response(streamed)
+            except httpx.InvalidURL as exc:
+                # A redirect target such as "https:evil.example" joins into a URL that
+                # passes the origin check but cannot be sent.
+                raise ValidationError(
+                    "Request URL is malformed",
+                    http_url=safe_display_url(url),
+                    http_method=method,
+                    context={"reason": "invalid_request_url"},
+                ) from exc
             except httpx.TimeoutException as exc:
                 if self.verbose:
                     _vlog(f"{method} {safe_display_url(url)} -> timeout ({self._elapsed_ms(started)}ms)")
@@ -422,6 +444,26 @@ class BaseClient:
     def delete(self, path: str, *, params: dict[str, Any] | None = None) -> httpx.Response:
         return self.request("DELETE", path, params=params)
 
+    def get_attachment_bytes(self, path: str, *, media_type: str | None = None) -> bytes:
+        """Download attachment bytes, refusing a login page served in their place.
+
+        An expired or unaccepted credential on an attachment URL can come back as
+        200 with the HTML login form, which would otherwise be saved under the
+        attachment's name. ``media_type`` is the attachment's declared type, when
+        known; an HTML response for a non-HTML attachment is treated as that case.
+        """
+        response = self.get(path, max_response_bytes=MAX_ATTACHMENT_DOWNLOAD_BYTES)
+        if _is_login_page(response, media_type):
+            raise AuthError(
+                "Server returned its login page instead of the attachment",
+                hint=LOGIN_PAGE_HINT,
+                http_status=response.status_code,
+                http_url=safe_display_url(path),
+                http_method="GET",
+                context={"reason": "login_page_returned"},
+            )
+        return response.content
+
     # ------------------------------------------------------------------
     # Pagination helpers
     # ------------------------------------------------------------------
@@ -565,6 +607,18 @@ def _transport_error_text(exc: Exception, credential: Credential) -> str:
         if secret:
             text = text.replace(secret, "<redacted>")
     return text
+
+
+def _is_login_page(response: httpx.Response, media_type: str | None) -> bool:
+    reason = response.headers.get("X-Seraph-LoginReason")
+    if reason and reason.strip().upper() != "OK":
+        return True
+    if "text/html" not in response.headers.get("content-type", "").lower():
+        return False
+    if media_type and "html" not in media_type.lower():
+        return True
+    head = response.content[:65536]
+    return any(marker in head for marker in _LOGIN_FORM_MARKERS)
 
 
 def _retry_wait(response: httpx.Response, default_delay: float) -> float:
