@@ -239,3 +239,97 @@ def test_synthetic_fifty_page_exact_append_dry_run_is_no_write_and_deterministic
         assert first.migration_report_sha256 == second.migration_report_sha256
         assert first.ownership["unclassified"] == []
         assert client.puts == 0
+
+
+_FOREIGN_MACRO = (
+    '<ac:structured-macro ac:name="widget-x"><ac:plain-text-body><![CDATA[payload]]></ac:plain-text-body>'
+    "</ac:structured-macro>"
+)
+
+
+def _foreign_block() -> str:
+    from cfxmark.opaque import opaque_id_for, serialize_opaque
+
+    return serialize_opaque(_FOREIGN_MACRO, opaque_id_for(_FOREIGN_MACRO))
+
+
+def _foreign_payload(text: str) -> str:
+    from cfxmark.opaque import opaque_id_for
+
+    ident = opaque_id_for(_FOREIGN_MACRO)
+    return (
+        text.replace("Base", f"Base [here]{{cfx:{ident}}}", 1)
+        + f"\n<!-- cfxmark:payloads -->\n<!-- {ident}\n{_FOREIGN_MACRO}\n-->\n<!-- /cfxmark:payloads -->\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(lambda text: text + "\n" + _foreign_block() + "\n", id="appended-block"),
+        pytest.param(lambda text: text.replace("Base", "Changed", 1) + "\n" + _foreign_block() + "\n", id="block"),
+        pytest.param(_foreign_payload, id="payload"),
+    ],
+)
+def test_preflight_refuses_preserved_storage_the_page_did_not_produce(tmp_path: Path, edit: object) -> None:
+    """Preserved XML is honoured only when the pulled page produced it; anything else is refused.
+
+    Publishing it as text is not what the author wrote either, so this is not a consent.
+    """
+
+    client = FakeClient()
+    path = tmp_path / "page.md"
+    _pull(client, path)
+    path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")  # type: ignore[operator]
+
+    with pytest.raises(ValidationError) as exc_info:
+        build_managed_preflight(client, "123", path)
+
+    assert exc_info.value.context["reason"] == "opaque_content_untrusted"
+    assert exc_info.value.context["diagnostic_codes"] == ["opaque-content-untrusted"]
+    assert client.puts == 0
+
+
+def test_preflight_keeps_preserved_storage_the_page_produced(tmp_path: Path) -> None:
+    """Control: an edit beside a pulled inline macro publishes it unchanged, with no consent."""
+
+    client = FakeClient(
+        '<p>Base <ac:structured-macro ac:name="status" ac:schema-version="1" '
+        'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+        "</ac:structured-macro> end</p>"
+    )
+    path = tmp_path / "page.md"
+    _pull(client, path)
+    path.write_text(path.read_text(encoding="utf-8").replace("Base", "Changed", 1), encoding="utf-8")
+
+    proof = build_managed_preflight(client, "123", path)
+
+    assert proof.consent_required is False
+    assert 'ac:name="status"' in proof.candidate_storage
+
+
+@pytest.mark.parametrize(
+    ("replacement", "code"),
+    [
+        ("Changed [x](javascript:void)", "url-scheme-disallowed"),
+        ("Changed ![x](file:///tmp/x.png)", "url-scheme-disallowed"),
+    ],
+)
+def test_preflight_asks_consent_for_a_target_the_converter_removes_from_the_edit(
+    tmp_path: Path, replacement: str, code: str
+) -> None:
+    """A link or image target the converter will not write is a named loss, never a silent drop."""
+
+    client = FakeClient()
+    path = tmp_path / "page.md"
+    _pull(client, path)
+    path.write_text(path.read_text(encoding="utf-8").replace("Base", replacement, 1), encoding="utf-8")
+
+    proof = build_managed_preflight(client, "123", path)
+
+    assert proof.consent_required is True
+    assert proof.status == "migration_consent_required"
+    assert [item["code"] for item in proof.migration_report["occurrences"]] == [code]
+    with pytest.raises(MigrationConsentRequiredError):
+        push_md(client, "123", path.read_text(encoding="utf-8"), managed_path=path)
+    assert client.puts == 0

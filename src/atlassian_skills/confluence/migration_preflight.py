@@ -789,6 +789,14 @@ MIGRATION_CODE_DESCRIPTIONS: dict[str, str] = {
     "list-item-paragraph-unwrapped": "A paragraph inside a list item was unwrapped to plain list-item text",
     "trailing-space-trimmed": "Trailing whitespace was trimmed",
     "unsupported-confluence-content": "Confluence content that cannot be represented in Markdown",
+    "url-scheme-disallowed": (
+        "A link or image target whose scheme is not http, https or mailto was removed; the link text stays"
+    ),
+    "attachment-path-unsafe": "An image path that is absolute or leaves its folder was removed",
+    "opaque-content-untrusted": (
+        "Preserved Confluence storage in the Markdown did not come from this page, so it is not published; "
+        "restore it as pulled or remove it"
+    ),
     "nested-ordered-list-start-unrepresentable": (
         "A nested numbered list starting at a non-1 number cannot be represented in Markdown; "
         "rewrite it as a flat list in Confluence and re-pull"
@@ -838,6 +846,32 @@ OWNERSHIP_PROOF_HINT = (
 # invalidates every managed file until it is re-pulled. Without this the operator gets
 # "not current" and no way to act on it.
 MANAGED_CONVERTER_HINT = "Re-pull the page with `page pull-md` to adopt the current converter."
+
+
+#: cfxmark's code for preserved storage XML (an opaque block or a payload sidecar
+#: entry) that the page being written did not produce. Its id is a hash anyone can
+#: compute, so it is honoured only against the page it came from.
+UNTRUSTED_OPAQUE_CODE = "opaque-content-untrusted"
+
+#: Link and image targets the converter removed from the author's own Markdown: a
+#: scheme other than http, https or mailto, or a local path that leaves its folder.
+#: The link text stays; the target does not.
+SOURCE_TARGET_LOSS_CODES = frozenset({"url-scheme-disallowed", "attachment-path-unsafe"})
+
+
+def refuse_untrusted_opaque(diagnostics: Any, *, message: str, hint: str) -> None:
+    """Refuse a candidate that holds preserved storage XML the target page did not produce.
+
+    A refusal, not a consent: publishing would put the XML on the page as visible text,
+    which is not what the author wrote either.
+    """
+
+    if any(getattr(item, "code", None) == UNTRUSTED_OPAQUE_CODE for item in diagnostics):
+        raise ValidationError(
+            message,
+            hint=hint,
+            context={"reason": "opaque_content_untrusted", "diagnostic_codes": [UNTRUSTED_OPAQUE_CODE]},
+        )
 
 
 def describe_migration_code(code: str | None) -> str | None:
@@ -1538,6 +1572,14 @@ def build_managed_preflight(
         splice_source=source_storage,
         options=options,
     )
+    refuse_untrusted_opaque(
+        candidate.diagnostics,
+        message="The Markdown carries preserved Confluence storage that this page did not produce",
+        hint=(
+            "Restore the preserved block or cfxmark:payloads entry exactly as pulled, or remove it. "
+            "If the page changed since the pull, pull it again."
+        ),
+    )
     if candidate.protected_region_changes:
         raise ValidationError(
             "The edit changes a remote-backed structure that this Markdown file may only preserve.",
@@ -1665,7 +1707,12 @@ def build_managed_preflight(
     ownership = {**ownership, "proof_waived": proof_waived, "proof_mootness": mootness.to_dict()}
 
     candidate_report = candidate.source_migration_report or report
-    accepted_ids = frozenset(ownership["accepted_migration_occurrence_ids"])
+    # The proof names the migrations a publish causes in remote content. A target the
+    # converter removed from the author's own new Markdown changes no remote content, so
+    # the proof never names it -- and it is still a loss the author has to approve.
+    accepted_ids = frozenset(ownership["accepted_migration_occurrence_ids"]) | frozenset(
+        item.occurrence_id for item in candidate_report.occurrences if item.code in SOURCE_TARGET_LOSS_CODES
+    )
     # Asked of cfxmark's registry rather than decided here, so "between ordinary body
     # blocks" has exactly one definition. Read from the source storage, because the
     # question is what the stored page holds -- what the candidate did to it is the

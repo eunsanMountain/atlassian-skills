@@ -1463,3 +1463,50 @@ def test_a_malformed_replacement_manifest_discloses_nothing(context: dict[str, o
     from atlassian_skills.cli.confluence import _consent_loss_summary
 
     assert _consent_loss_summary(context) is None
+
+
+@respx.mock
+@pytest.mark.parametrize("fmt", ["json", "compact"])
+def test_cli_page_create_refuses_preserved_storage_without_writing(tmp_path: Path, fmt: str) -> None:
+    """Pulled preserved XML cannot be trusted on a new page: a clean refusal, never a POST."""
+
+    import cfxmark
+
+    storage = (
+        '<p>see <ac:structured-macro ac:name="status" ac:schema-version="1" '
+        'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+        "</ac:structured-macro> end</p>"
+    )
+    body_file = tmp_path / "body.md"
+    body_file.write_text(
+        cfxmark.to_md_artifact(storage, options=cfxmark.ConversionOptions(profile="editable")).markdown,
+        encoding="utf-8",
+    )
+    post = respx.post(f"{CONFLUENCE_URL}/rest/api/content").mock(return_value=httpx.Response(500))
+
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            fmt,
+            "confluence",
+            "page",
+            "create",
+            "--space",
+            "TESTSPACE",
+            "--title",
+            "Test Page",
+            "--body-file",
+            str(body_file),
+            "--body-format",
+            "md",
+        ],
+    )
+
+    assert result.exit_code == ExitCode.VALIDATION, result.output
+    assert "Traceback" not in result.output
+    assert post.called is False
+    if fmt == "json":
+        assert json.loads(result.stdout)["error"]["context"]["reason"] == "opaque_content_untrusted"
+    else:
+        assert "page copy" in result.output

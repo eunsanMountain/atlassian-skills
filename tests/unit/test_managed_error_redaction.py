@@ -148,6 +148,38 @@ def _surface_image(_tmp: Path, _mp: pytest.MonkeyPatch) -> tuple[AtlasError, lis
     )
 
 
+def _surface_removed_image(_tmp: Path, _mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
+    # The converter removes this image before atls sees the document; the refusal
+    # is built from the Markdown, which still names the file.
+    with pytest.raises(AtlasError) as info:
+        build_source_conversion(f"![alt](file:///{CRED_HOST}/{ATTACHMENT})\n")
+    return (
+        info.value,
+        [CRED_HOST, ATTACHMENT],
+        ["stateless_image_source_unsupported", "scheme"],
+    )
+
+
+def _surface_untrusted_opaque(_tmp: Path, _mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
+    from cfxmark.opaque import opaque_id_for
+
+    payload = (
+        f'<ac:structured-macro ac:name="{DIAG}"><ac:parameter ac:name="x">{BODY}</ac:parameter></ac:structured-macro>'
+    )
+    ident = opaque_id_for(payload)
+    markdown = (
+        f"see [here]{{cfx:{ident}}} end\n\n"
+        f"<!-- cfxmark:payloads -->\n<!-- {ident}\n{payload}\n-->\n<!-- /cfxmark:payloads -->\n"
+    )
+    with pytest.raises(AtlasError) as info:
+        build_source_conversion(markdown)
+    return (
+        info.value,
+        [BODY, DIAG],
+        ["opaque_content_untrusted", "opaque-content-untrusted"],
+    )
+
+
 def _surface_source_conversion_invalid(_tmp: Path, mp: pytest.MonkeyPatch) -> tuple[AtlasError, list[str], list[str]]:
     mp.setattr(cfxmark, "to_cfx_artifact", _raiser(cfxmark.ParseError(f"{BODY} <p>{ATTACHMENT}</p> {DIAG}")))
     with pytest.raises(AtlasError) as info:
@@ -540,6 +572,8 @@ _SURFACES = {
     "row15_local_asset_missing": _surface_local_asset_missing,
     "row16_local_asset_outside_base": _surface_local_asset_outside_base,
     "row17_local_asset_dir_required": _surface_local_asset_dir_required,
+    "row18_stateless_removed_image": _surface_removed_image,
+    "row19_untrusted_opaque": _surface_untrusted_opaque,
 }
 
 

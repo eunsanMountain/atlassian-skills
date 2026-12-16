@@ -218,6 +218,72 @@ def test_create_rejects_non_external_or_credentialed_images(source: str) -> None
     assert exc_info.value.context["reason"] == "stateless_image_source_unsupported"
 
 
+@pytest.mark.parametrize("source", ["file:///tmp/asset.png", "data:image/png;base64,AAAA"])
+def test_update_rejects_an_image_the_converter_removed(source: str) -> None:
+    """The converter drops these targets; the update still refuses rather than publishing a hole."""
+
+    client = FakeClient()
+
+    with pytest.raises(ValidationError) as exc_info:
+        build_page_update_preflight(client, "123", f"old\n\n![asset]({source})\n", body_format="md", if_version=7)
+
+    assert exc_info.value.context["reason"] == "stateless_image_source_unsupported"
+    assert client.update_calls == []
+
+
+def test_create_asks_consent_for_a_link_target_the_converter_removed() -> None:
+    """Control: a link keeps its text, so its removed target is a named loss to approve."""
+
+    result = _create(FakeClient(), "[x](javascript:void)\n", dry_run=True)
+
+    assert result["consent_required"] is True
+    codes = [item["code"] for item in result["source_conversion_report"]["occurrences"]]
+    assert codes == ["url-scheme-disallowed"]
+
+
+_PULLED_INLINE_MACRO = (
+    '<p>see <ac:structured-macro ac:name="status" ac:schema-version="1" '
+    'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+    "</ac:structured-macro> end</p>"
+)
+
+
+def _preserved_markdown() -> str:
+    """Markdown a pull wrote for a page with an inline macro: a payload sidecar entry."""
+
+    markdown = cfxmark.to_md_artifact(
+        _PULLED_INLINE_MACRO, options=cfxmark.ConversionOptions(profile="editable")
+    ).markdown
+    assert "<!-- cfxmark:payloads -->" in markdown
+    return markdown
+
+
+def test_create_refuses_preserved_storage_it_cannot_trust() -> None:
+    """A new page has no base the preserved XML could have come from, so none is published."""
+
+    client = FakeClient()
+
+    with pytest.raises(ValidationError) as exc_info:
+        _create(client, _preserved_markdown(), dry_run=True)
+
+    assert exc_info.value.context["reason"] == "opaque_content_untrusted"
+    assert exc_info.value.context["diagnostic_codes"] == ["opaque-content-untrusted"]
+    assert "page copy" in (exc_info.value.hint or "")
+    assert client.create_calls == []
+
+
+def test_update_keeps_preserved_storage_the_page_already_holds() -> None:
+    """Control: the update proves against the remote, which produced the preserved XML."""
+
+    client = FakeClient(_PULLED_INLINE_MACRO)
+    edited = _preserved_markdown().replace("see", "look", 1)
+
+    preflight = build_page_update_preflight(client, "123", edited, body_format="md", if_version=7)
+
+    assert preflight.consent_required is False
+    assert 'ac:name="status"' in preflight.candidate_storage
+
+
 def test_create_response_loss_adopts_only_one_exact_candidate() -> None:
     client = FakeClient()
     client.raise_after_create = True
@@ -465,6 +531,13 @@ def test_every_fatal_proof_class_has_a_description() -> None:
         "semantic-mapping-ambiguous",
         "semantic-source-map-incomplete",
     ):
+        assert describe_migration_code(code), f"{code} has no curated description"
+
+
+def test_converter_refusal_and_removal_codes_have_a_description() -> None:
+    """The codes cfxmark gives for untrusted preserved storage and removed targets reach consoles."""
+
+    for code in ("opaque-content-untrusted", "url-scheme-disallowed", "attachment-path-unsafe"):
         assert describe_migration_code(code), f"{code} has no curated description"
 
 

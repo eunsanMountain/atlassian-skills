@@ -21,6 +21,7 @@ from atlassian_skills.confluence.local_assets import (
 )
 from atlassian_skills.confluence.migration_preflight import (
     OWNERSHIP_PROOF_HINT,
+    SOURCE_TARGET_LOSS_CODES,
     _canonical_json,
     _consent_required,
     _migration_report_payload,
@@ -29,6 +30,7 @@ from atlassian_skills.confluence.migration_preflight import (
     _sha256_bytes,
     conversion_failure_context,
     ownership_error_context,
+    refuse_untrusted_opaque,
     storage_comparison_context,
     to_error_context,
 )
@@ -83,17 +85,17 @@ def _walk_values(value: object) -> Iterator[object]:
             yield from _walk_values(item)
 
 
-def _image_source_classification(image: Image) -> dict[str, Any]:
+def _image_source_classification(src: str, *, local_managed: bool = False) -> dict[str, Any]:
     """Classify an image source value-free: scheme, credential presence, managed reference.
 
     Never returns the URL, host, path, userinfo, or attachment filename.
     """
 
-    parsed = urlsplit(image.src)
+    parsed = urlsplit(src)
     return {
         "scheme": parsed.scheme.lower() or None,
         "credential_present": parsed.username is not None or parsed.password is not None,
-        "local_managed": image.attachment_filename is not None,
+        "local_managed": local_managed,
     }
 
 
@@ -112,11 +114,32 @@ def _assert_not_managed(markdown: str) -> None:
         )
 
 
+def _refuse_image_source(src: str, *, local_managed: bool = False) -> None:
+    parsed = urlsplit(src)
+    if (
+        local_managed
+        or parsed.scheme.lower() != "https"
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValidationError(
+            "Stateless Markdown writes allow only credential-free absolute HTTPS image URLs",
+            hint="Use pull-md/push-md for local or managed attachments.",
+            context={
+                "reason": "stateless_image_source_unsupported",
+                "source_classification": _image_source_classification(src, local_managed=local_managed),
+                "asset_sync": False,
+            },
+        )
+
+
 def _validate_stateless_images(
     markdown: str,
     document: object,
     *,
     uploadable: frozenset[str] = frozenset(),
+    diagnostics: tuple[Any, ...] = (),
 ) -> int:
     """Refuse any image this path cannot actually put on the page, and count the rest.
 
@@ -148,24 +171,18 @@ def _validate_stateless_images(
             # Resolved from a real file under the base directory, and on its way
             # to becoming an attachment on this page -- so not external.
             continue
-        parsed = urlsplit(value.src)
-        if (
-            value.attachment_filename is not None
-            or parsed.scheme.lower() != "https"
-            or not parsed.netloc
-            or parsed.username is not None
-            or parsed.password is not None
-        ):
-            raise ValidationError(
-                "Stateless Markdown writes allow only credential-free absolute HTTPS image URLs",
-                hint="Use pull-md/push-md for local or managed attachments.",
-                context={
-                    "reason": "stateless_image_source_unsupported",
-                    "source_classification": _image_source_classification(value),
-                    "asset_sync": False,
-                },
-            )
+        _refuse_image_source(value.src, local_managed=value.attachment_filename is not None)
         external += 1
+    if any(getattr(item, "code", None) in SOURCE_TARGET_LOSS_CODES for item in diagnostics):
+        # The converter removed an image target it will not write, so the document walk
+        # above no longer sees that image; the Markdown still does. Refused as before
+        # rather than offered as a consent to publish without the picture: the image
+        # was asked for, and the fix is a different command.
+        from atlassian_skills.confluence.local_assets import _IMAGE_RE, code_blanked
+
+        for match in _IMAGE_RE.finditer(code_blanked(markdown)):
+            if match.group("src") not in uploadable:
+                _refuse_image_source(match.group("src"))
     return external
 
 
@@ -319,8 +336,19 @@ def build_source_conversion(markdown: str, *, uploadable: frozenset[str] = froze
             "Source conversion is not publishable and did not classify why",
             context={"reason": "source_conversion_unclassified", "diagnostic_codes": []},
         )
+    refuse_untrusted_opaque(
+        diagnostics,
+        message="Markdown carries preserved Confluence storage that a new page cannot take",
+        hint=(
+            "Remove the preserved blocks and cfxmark:payloads entries, or keep them by publishing to "
+            "the page they were pulled from (page update or md push). To duplicate a page with its "
+            "macros, use page copy."
+        ),
+    )
     _validate_source_diagnostics(diagnostics)
-    external_image_count = _validate_stateless_images(markdown, artifact.document, uploadable=uploadable)
+    external_image_count = _validate_stateless_images(
+        markdown, artifact.document, uploadable=uploadable, diagnostics=diagnostics
+    )
     report = _source_conversion_report(diagnostics, display=True)
     report_sha256 = _sha256_bytes(_canonical_json(_source_conversion_report(diagnostics, display=False)))
     consent_required = bool(diagnostics) or not artifact.push_safe
@@ -496,7 +524,9 @@ def _build_markdown_update(
             context={"reason": "source_conversion_unclassified", "diagnostic_codes": []},
         )
     _validate_source_diagnostics(diagnostics)
-    external_image_count = _validate_stateless_images(markdown, candidate.document, uploadable=uploadable)
+    external_image_count = _validate_stateless_images(
+        markdown, candidate.document, uploadable=uploadable, diagnostics=tuple(candidate.diagnostics)
+    )
     source_report = _source_conversion_report(diagnostics, display=True)
     source_report_sha256 = _sha256_bytes(_canonical_json(_source_conversion_report(diagnostics, display=False)))
     report = candidate.source_migration_report or base.migration_report
@@ -645,7 +675,9 @@ def _build_full_replacement_update(
         )
 
     diagnostics = tuple(candidate.diagnostics)
-    external_image_count = _validate_stateless_images(markdown, candidate.document, uploadable=uploadable)
+    external_image_count = _validate_stateless_images(
+        markdown, candidate.document, uploadable=uploadable, diagnostics=tuple(candidate.diagnostics)
+    )
     source_report = _source_conversion_report(diagnostics, display=True)
     source_report_sha256 = _sha256_bytes(_canonical_json(_source_conversion_report(diagnostics, display=False)))
     report_payload = _migration_report_payload(report, display=True)
