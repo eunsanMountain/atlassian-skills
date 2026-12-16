@@ -194,3 +194,35 @@ def test_requests_carry_an_atls_user_agent() -> None:
     route = respx.get(f"{JIRA}/rest/x").mock(return_value=httpx.Response(200, json={}))
     BaseClient(JIRA, CRED).get("/rest/x")
     assert route.calls[0].request.headers["User-Agent"] == f"atls/{__version__}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "refused"), [("OK, OK", False), ("OK,OK", False), ("OK, AUTHENTICATION_DENIED", True)]
+)
+@respx.mock
+def test_a_repeated_seraph_reason_is_read_value_by_value(reason: str, refused: bool) -> None:
+    respx.get(f"{CONF}/download/attachments/5/a.png").mock(
+        return_value=httpx.Response(
+            200, content=b"\x89PNG", headers={"Content-Type": "image/png", "X-Seraph-LoginReason": reason}
+        )
+    )
+    client = ConfluenceClient(CONF, CRED)
+    if refused:
+        with pytest.raises(AuthError):
+            client.get_attachment_bytes("/download/attachments/5/a.png", media_type="image/png")
+    else:
+        assert client.get_attachment_bytes("/download/attachments/5/a.png", media_type="image/png") == b"\x89PNG"
+
+
+@pytest.mark.parametrize("declared", ["application/octet-stream", "application/octet-stream; charset=binary", None])
+@respx.mock
+def test_an_html_file_declared_as_octet_stream_is_judged_by_login_markers(declared: str | None) -> None:
+    route = respx.get(f"{CONF}/download/attachments/5/page.html")
+    client = ConfluenceClient(CONF, CRED)
+
+    route.mock(return_value=httpx.Response(200, content=_UNMARKED_HTML, headers={"Content-Type": "text/html"}))
+    assert client.get_attachment_bytes("/download/attachments/5/page.html", media_type=declared) == _UNMARKED_HTML
+
+    route.mock(return_value=httpx.Response(200, content=LOGIN_HTML, headers={"Content-Type": "text/html"}))
+    with pytest.raises(AuthError):
+        client.get_attachment_bytes("/download/attachments/5/page.html", media_type=declared)

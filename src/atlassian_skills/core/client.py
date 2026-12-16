@@ -719,12 +719,16 @@ def _transport_error_text(exc: Exception, credential: Credential) -> str:
 
 
 def _is_login_page(response: httpx.Response, media_type: str | None) -> bool:
-    reason = response.headers.get("X-Seraph-LoginReason")
-    if reason and reason.strip().upper() != "OK":
+    # A proxy can repeat the header (`OK, OK`); only a value other than OK is a failure.
+    reasons = [value.strip().upper() for value in response.headers.get("X-Seraph-LoginReason", "").split(",")]
+    if any(value and value != "OK" for value in reasons):
         return True
     if "text/html" not in response.headers.get("content-type", "").lower():
         return False
-    if media_type and "html" not in media_type.lower():
+    # `application/octet-stream` says nothing about the content, so an HTML file uploaded
+    # that way is judged by the login-form markers alone, as is one with no declared type.
+    declared = (media_type or "").split(";", 1)[0].strip().lower()
+    if declared and declared != "application/octet-stream" and "html" not in declared:
         return True
     head = response.content[:65536]
     return any(marker in head for marker in _LOGIN_FORM_MARKERS)
