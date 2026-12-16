@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -580,8 +581,10 @@ class TestSaveConfigFile:
         monkeypatch.setattr(config_mod.tomli_w, "dump", spying_dump)
         save_config(Config(default_profile="new"), path)
 
-        assert seen == {"mode": 0o600, "target": 'default_profile = "old"\n'}
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert seen["target"] == 'default_profile = "old"\n'
+        if os.name == "posix":  # Windows has no POSIX mode bits to check
+            assert seen["mode"] == 0o600
+            assert path.stat().st_mode & 0o777 == 0o600
         assert load_config(path).default_profile == "new"
         assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
 
@@ -591,6 +594,7 @@ class TestSaveConfigFile:
         (home / ".config" / "atlassian-skills").mkdir(parents=True)
         (home / "dotfiles").mkdir()
         monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() reads on Windows
         monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
         return home
 
@@ -605,7 +609,8 @@ class TestSaveConfigFile:
 
         assert link.is_symlink()
         assert load_config(real).default_profile == "new"
-        assert real.stat().st_mode & 0o777 == 0o600
+        if os.name == "posix":
+            assert real.stat().st_mode & 0o777 == 0o600
         assert [p.name for p in real.parent.iterdir()] == ["config.toml"]
         assert [p.name for p in link.parent.iterdir()] == ["config.toml"]
 
@@ -618,7 +623,8 @@ class TestSaveConfigFile:
 
         assert link.is_symlink()
         assert load_config(real).default_profile == "new"
-        assert real.stat().st_mode & 0o777 == 0o600
+        if os.name == "posix":
+            assert real.stat().st_mode & 0o777 == 0o600
 
     def test_a_link_outside_home_is_refused(self, home: Path, tmp_path: Path) -> None:
         real = tmp_path / "elsewhere.toml"
