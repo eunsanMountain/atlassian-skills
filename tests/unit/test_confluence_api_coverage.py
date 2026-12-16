@@ -171,5 +171,79 @@ def test_page_children_carry_version_and_last_update(cli_env: None) -> None:
     assert payload[0]["updated"] == "2026-12-01T10:00:00.000Z"
 
 
+# ---------------------------------------------------------------------------
+# inline comments: location, selection, resolution; replies stay inline
+# ---------------------------------------------------------------------------
+
+_INLINE_COMMENT = {
+    "id": "700",
+    "type": "comment",
+    "title": "Re: Page",
+    "version": {"number": 1, "when": "2026-12-02T08:00:00.000Z", "by": {"displayName": "Kim"}},
+    "body": {"view": {"value": "<p>Typo here</p>"}},
+    "extensions": {
+        "location": "inline",
+        "inlineProperties": {"originalSelection": "teh result", "markerRef": "abc-123"},
+        "resolution": {"status": "open", "lastModifier": {"displayName": "Kim"}},
+    },
+}
+_FOOTER_COMMENT = {
+    "id": "701",
+    "type": "comment",
+    "title": "Re: Page",
+    "version": {"number": 1, "when": "2026-12-03T08:00:00.000Z", "by": {"displayName": "Lee"}},
+    "body": {"view": {"value": "<p>Looks good</p>"}},
+    "extensions": {"location": "footer"},
+}
+
+
+@respx.mock
+def test_comment_list_returns_inline_comment_metadata(cli_env: None) -> None:
+    route = respx.get(f"{BASE_URL}/rest/api/content/100/child/comment").mock(
+        return_value=httpx.Response(200, json={"results": [_INLINE_COMMENT, _FOOTER_COMMENT], "_links": {}})
+    )
+
+    as_json = runner.invoke(app, ["--format", "json", "confluence", "comment", "list", "100"])
+    compact = runner.invoke(app, ["confluence", "comment", "list", "100"])
+
+    expand = route.calls[0].request.url.params["expand"].split(",")
+    assert "extensions.inlineProperties" in expand
+    assert "extensions.resolution" in expand
+    payload = json.loads(as_json.output)
+    assert payload[0]["location"] == "inline"
+    assert payload[0]["inline_selection"] == "teh result"
+    assert payload[0]["resolution"] == "open"
+    assert payload[1]["location"] == "footer"
+    assert "inline_selection" not in payload[1]
+    lines = compact.output.splitlines()
+    assert lines[0] == '700 | Kim | 2026-12-02T08:00:00.000Z | <p>Typo here</p> | inline open "teh result"'
+    assert lines[1] == "701 | Lee | 2026-12-03T08:00:00.000Z | <p>Looks good</p>"
+
+
+@respx.mock
+def test_reply_to_an_inline_comment_stays_inline(client: ConfluenceClient) -> None:
+    respx.get(f"{BASE_URL}/rest/api/content/700?expand=container").mock(
+        return_value=httpx.Response(200, json={**_INLINE_COMMENT, "container": {"id": "100", "type": "page"}})
+    )
+    post = respx.post(f"{BASE_URL}/rest/api/content").mock(return_value=httpx.Response(200, json={"id": "702"}))
+
+    client.reply_to_comment("700", "<p>Fixed</p>")
+
+    assert _json(post)["extensions"] == {"location": "inline"}
+
+
+@respx.mock
+def test_reply_to_a_footer_comment_sends_no_location(client: ConfluenceClient) -> None:
+    """Control: a footer reply keeps the payload it always had."""
+    respx.get(f"{BASE_URL}/rest/api/content/701?expand=container").mock(
+        return_value=httpx.Response(200, json={**_FOOTER_COMMENT, "container": {"id": "100", "type": "page"}})
+    )
+    post = respx.post(f"{BASE_URL}/rest/api/content").mock(return_value=httpx.Response(200, json={"id": "703"}))
+
+    client.reply_to_comment("701", "<p>Thanks</p>")
+
+    assert "extensions" not in _json(post)
+
+
 def _json(route: respx.Route, index: int = 0) -> dict:
     return json.loads(route.calls[index].request.content)

@@ -202,7 +202,15 @@ def _format_confluence_comment(comment: Comment) -> str:
     author = comment.version.by.display_name if comment.version and comment.version.by else ""
     when = comment.version.when or "" if comment.version else ""
     body_preview = (comment.body_view or "")[:80].replace("\n", " ")
-    return f"{comment.id} | {author} | {when} | {body_preview}"
+    line = f"{comment.id} | {author} | {when} | {body_preview}"
+    if comment.location != "inline":
+        return line
+    inline = "inline"
+    if comment.resolution:
+        inline += f" {_one_line(comment.resolution)}"
+    if comment.inline_selection:
+        inline += f' "{_one_line(comment.inline_selection[:60])}"'
+    return f"{line} | {inline}"
 
 
 def _format_confluence_attachment(attachment: Attachment) -> str:

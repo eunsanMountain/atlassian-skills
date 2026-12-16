@@ -151,6 +151,12 @@ class Comment(BaseModel):
     body_view: str | None = None
     version: PageVersion | None = None
     ancestors: list[Comment] = Field(default_factory=list)
+    #: `inline` or `footer` (`extensions.location`).
+    location: str | None = None
+    #: The page text an inline comment is anchored to (`extensions.inlineProperties.originalSelection`).
+    inline_selection: str | None = None
+    #: An inline comment's resolution status, e.g. `open` or `resolved` (`extensions.resolution.status`).
+    resolution: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -162,6 +168,23 @@ class Comment(BaseModel):
                 view = body.get("view", {})
                 if isinstance(view, dict) and "value" in view:
                     data["body_view"] = view["value"]
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _extract_extensions(cls, data: Any) -> Any:
+        """Lift the inline-comment fields out of `extensions` (Confluence Server/DC response)."""
+        if isinstance(data, dict) and isinstance(data.get("extensions"), dict):
+            extensions = data["extensions"]
+            data = dict(data)
+            if isinstance(extensions.get("location"), str):
+                data.setdefault("location", extensions["location"])
+            inline = extensions.get("inlineProperties")
+            if isinstance(inline, dict) and isinstance(inline.get("originalSelection"), str):
+                data.setdefault("inline_selection", inline["originalSelection"])
+            resolution = extensions.get("resolution")
+            if isinstance(resolution, dict) and isinstance(resolution.get("status"), str):
+                data.setdefault("resolution", resolution["status"])
         return data
 
 

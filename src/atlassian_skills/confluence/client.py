@@ -342,7 +342,10 @@ class ConfluenceClient(BaseClient):
     ) -> list[Comment]:
         items = self.get_paginated_links(
             f"/rest/api/content/{content_id_segment(page_id)}/child/comment",
-            params={"expand": "body.view.value,version", "depth": "all"},
+            params={
+                "expand": "body.view.value,version,extensions.inlineProperties,extensions.resolution",
+                "depth": "all",
+            },
             items_key="results",
         )
         return [Comment.model_validate(i) for i in items]
@@ -612,7 +615,8 @@ class ConfluenceClient(BaseClient):
         """Reply to an existing comment.
 
         Fetches the parent comment to resolve its container page, then creates
-        a new comment under that page with the parent as an ancestor.
+        a new comment under that page with the parent as an ancestor. A reply to
+        an inline comment is sent with `extensions.location=inline`.
         """
         parent = self.get(f"/rest/api/content/{content_id_segment(comment_id)}", params={"expand": "container"}).json()
         container = parent.get("container", {})
@@ -625,6 +629,11 @@ class ConfluenceClient(BaseClient):
             "ancestors": [{"id": comment_id}],
             "body": {body_format: {"value": body, "representation": body_format}},
         }
+        # A reply to an inline comment is itself inline; without the location the
+        # server files it as a page (footer) comment.
+        extensions = parent.get("extensions")
+        if isinstance(extensions, dict) and extensions.get("location") == "inline":
+            payload["extensions"] = {"location": "inline"}
         return self.post(  # type: ignore[no-any-return]
             "/rest/api/content",
             json=payload,
