@@ -23,14 +23,16 @@ JIRA_CODE_LANGUAGE_MAP: dict[str, str] = {
 _MARKDOWN_FENCE_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 
 #: Ceilings on one document handed to the converter by a publish or pull workflow.
-#: A safety net, not a speed fix: conversion time grows faster than the input in some
-#: shapes, so a document far beyond any real page has to fail at once with a reason
-#: rather than run for an hour. Measured 2026-12-16 with cfxmark 0.7.0 pre-release,
-#: managed `to_md_artifact` on real pages: 25 KB / 531 elements 0.5 s; 64 KB / 1,017
-#: elements 1.1 s; 66 KB / 1,353 elements 19 s; 147 KB / 5,734 elements (Markdown
-#: 110 KB, 1,262 lines) 11.5 s, and the same page doubled 34 s. The limits sit 3.5x
-#: (elements) and 7x (bytes) above the largest of those. Raise them once the converter
-#: is linear.
+#: A safety net, not a speed fix: a document far beyond any real page has to fail at
+#: once with a reason rather than hold the terminal for minutes. Measured with the
+#: cfxmark 0.7.0 pre-release whose conversion time grows about linearly: managed
+#: `to_md_artifact` on a real 147 KB / 5,734-element page 7.6 s, the same page
+#: repeated to 1 MB / 40,138 elements 126 s (and as long again for the managed
+#: Markdown-to-storage conversion); end to end, a managed pull and a push preflight
+#: of a 374 KB / 19,800-element page took 81 s and 92 s. Conversion is no longer the
+#: hour-long risk it was, but its cost per element is still high, so the limits stay
+#: where they are: at the element limit one managed operation already takes about a
+#: minute and a half.
 MAX_CONVERSION_INPUT_BYTES = 1024 * 1024
 MAX_STORAGE_ELEMENTS = 20_000
 MAX_TEXT_LINES = 20_000
