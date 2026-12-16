@@ -572,17 +572,64 @@ class TestSaveConfigFile:
         assert load_config(path).default_profile == "new"
         assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
 
-    def test_a_symlinked_config_file_is_refused(self, tmp_path: Path) -> None:
-        real = tmp_path / "elsewhere.toml"
-        real.write_text('default_profile = "kept"\n', encoding="utf-8")
-        link = tmp_path / "config.toml"
+    @pytest.fixture
+    def home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        home = tmp_path / "home"
+        (home / ".config" / "atlassian-skills").mkdir(parents=True)
+        (home / "dotfiles").mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+        return home
+
+    def test_a_link_to_a_file_inside_home_is_followed(self, home: Path) -> None:
+        real = home / "dotfiles" / "config.toml"
+        real.write_text('default_profile = "old"\n', encoding="utf-8")
+        real.chmod(0o644)
+        link = home / ".config" / "atlassian-skills" / "config.toml"
         link.symlink_to(real)
 
-        with pytest.raises(AtlasError):
-            save_config(Config(default_profile="new"), link)
+        save_config(Config(default_profile="new"), link)
 
         assert link.is_symlink()
+        assert load_config(real).default_profile == "new"
+        assert real.stat().st_mode & 0o777 == 0o600
+        assert [p.name for p in real.parent.iterdir()] == ["config.toml"]
+        assert [p.name for p in link.parent.iterdir()] == ["config.toml"]
+
+    def test_a_link_to_a_file_still_to_be_created_inside_home_is_followed(self, home: Path) -> None:
+        real = home / "dotfiles" / "config.toml"
+        link = home / ".config" / "atlassian-skills" / "config.toml"
+        link.symlink_to(real)
+
+        save_config(Config(default_profile="new"), link)
+
+        assert link.is_symlink()
+        assert load_config(real).default_profile == "new"
+        assert real.stat().st_mode & 0o777 == 0o600
+
+    def test_a_link_outside_home_is_refused(self, home: Path, tmp_path: Path) -> None:
+        real = tmp_path / "elsewhere.toml"
+        real.write_text('default_profile = "kept"\n', encoding="utf-8")
+        link = home / ".config" / "atlassian-skills" / "config.toml"
+        link.symlink_to(real)
+
+        with pytest.raises(AtlasError) as caught:
+            save_config(Config(default_profile="new"), link)
+
+        assert caught.value.code == "CONFIG_FILE_UNSAFE"
+        assert link.is_symlink()
         assert real.read_text(encoding="utf-8") == 'default_profile = "kept"\n'
+
+    def test_a_link_to_something_other_than_a_file_is_refused(self, home: Path) -> None:
+        link = home / ".config" / "atlassian-skills" / "config.toml"
+        link.symlink_to(home / "dotfiles")
+
+        with pytest.raises(AtlasError) as caught:
+            save_config(Config(default_profile="new"), link)
+
+        assert caught.value.code == "CONFIG_FILE_UNSAFE"
+        assert (home / "dotfiles").is_dir()
+        assert list((home / "dotfiles").iterdir()) == []
 
 
 @pytest.mark.skipif(not hasattr(__import__("os"), "getuid"), reason="POSIX ownership and mode bits")
@@ -617,6 +664,17 @@ class TestLoadConfigCommandStorage:
 
         with pytest.raises(AtlasError):
             load_config(path)
+
+    def test_the_checks_apply_to_the_file_a_link_names(self, tmp_path: Path) -> None:
+        real = self._write(tmp_path, self._COMMAND, 0o664)
+        link = tmp_path / "link.toml"
+        link.symlink_to(real)
+
+        with pytest.raises(AtlasError):
+            load_config(link)
+
+        real.chmod(0o600)
+        assert load_config(link).profiles["corp"].storage == "command"
 
     def test_command_storage_in_a_private_file_loads(self, tmp_path: Path) -> None:
         path = self._write(tmp_path, self._COMMAND, 0o600)

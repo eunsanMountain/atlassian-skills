@@ -106,15 +106,20 @@ def save_config(config: Config, path: Path | None = None) -> None:
 
     The new content goes to a 0600 temporary file in the same directory, which then
     replaces the target, so the file is never visible with a looser mode or half
-    written. A symlinked config file is refused rather than replaced by a plain file.
+    written. A symlinked config file is followed only to an ordinary file (or one still
+    to be created) inside the home directory, which is how dotfile managers link it;
+    the link itself stays. A link to anywhere else is refused.
     """
     target = path if path is not None else config_path()
     if target.is_symlink():
-        raise UnsafeConfigFileError(
-            f"Refusing to write {target}: it is a symbolic link",
-            hint="Edit the file the link points to directly.",
-            context={"reason": "config_file_is_symlink"},
-        )
+        resolved = target.resolve()
+        if not resolved.is_relative_to(Path.home().resolve()) or (resolved.exists() and not resolved.is_file()):
+            raise UnsafeConfigFileError(
+                f"Refusing to write {target}: it is a link outside your home directory or not to an ordinary file",
+                hint="Edit the file the link points to directly.",
+                context={"reason": "config_file_is_symlink"},
+            )
+        target = resolved
     target.parent.mkdir(parents=True, exist_ok=True)
     data = config.model_dump(exclude_none=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
