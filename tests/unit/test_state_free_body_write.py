@@ -145,6 +145,35 @@ def test_body_response_loss_is_adopted_by_readback_without_duplicate_put(tmp_pat
     assert "atls:operation" not in path.read_text(encoding="utf-8")
 
 
+def test_full_migration_recovery_proves_a_page_holding_a_preserved_inline_macro(tmp_path: Path) -> None:
+    """The readback proof re-renders the edited file, preserved macros included.
+
+    The publish itself carried the macro forward from the pulled page. The recovery
+    must recognise that same storage on the server, or a lost response on any page
+    with a macro stays pending forever.
+    """
+
+    client = BodyClient(fault="readback_unavailable_after_apply")
+    client.storage = (
+        '<p>Base <ac:structured-macro ac:name="status" ac:schema-version="1" '
+        'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+        "</ac:structured-macro> end</p>"
+    )
+    path = tmp_path / "page.md"
+    _checkout(client, path)
+    path.write_text(path.read_text(encoding="utf-8").replace("Base", "Changed", 1), encoding="utf-8")
+
+    first = push_md(client, "123", path.read_text(encoding="utf-8"), managed_path=path)
+    assert first["status"] == "readback_pending"
+    assert first["proof_mode"] == "full_migration"
+
+    second = push_md(client, "123", path.read_text(encoding="utf-8"), managed_path=path)
+
+    assert second["status"] == "reconciled"
+    assert client.puts == 1
+    assert 'ac:name="status"' in client.storage
+
+
 @pytest.mark.parametrize(
     "edited_markdown",
     [

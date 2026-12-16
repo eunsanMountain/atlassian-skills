@@ -438,10 +438,13 @@ def _expected_full_migration_equivalent(
         if canonical_content_sha256(edited) != operation.edited_md:
             return False
         rebound = bind_managed_attachment_markdown(edited, dict(filename_map))
+        # Only ever compared with the remote below, never published: preserved
+        # content the remote does not already hold cannot make the two equal.
         candidate = cfxmark.to_cfx_artifact(
             rebound,
             presentation=artifact.presentation,
             options=options,
+            trust_opaque=True,
         )
     except (cfxmark.CfxmarkError, TypeError, ValueError):
         return False
