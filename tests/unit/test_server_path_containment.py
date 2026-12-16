@@ -222,7 +222,11 @@ def test_a_redirect_outside_the_base_path_is_not_followed(location: str) -> None
         elsewhere = router.route(host="h.example.com").mock(return_value=httpx.Response(200, json={"ok": 1}))
         with pytest.raises(ValidationError) as caught:
             client.get("/rest/api/x")
-    assert caught.value.context["reason"] == "server_path_outside_base"
+    assert caught.value.context["reason"] == "unsafe_redirect"
+    assert caught.value.context["http_status"] == 302
+    assert caught.value.context["target_path"].startswith("/")
+    assert caught.value.http_status == 302
+    assert caught.value.http_url == f"{WIKI}/rest/api/x"
     assert not elsewhere.called
 
 

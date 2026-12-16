@@ -490,7 +490,21 @@ class BaseClient:
                             )
                         # Followed with the caller's credentials, so held to the base path
                         # like any other server-supplied link.
-                        url = contained_server_path(self.base_url, str(target))
+                        try:
+                            url = contained_server_path(self.base_url, str(target))
+                        except ValidationError as error:
+                            raise ValidationError(
+                                "Redirect target must stay under the configured base path",
+                                hint=PROXY_HINT,
+                                http_status=response.status_code,
+                                http_url=url,
+                                http_method=method,
+                                context={
+                                    "reason": "unsafe_redirect",
+                                    "http_status": response.status_code,
+                                    "target_path": safe_header_value(target.path),
+                                },
+                            ) from error
                         # The Location URL carries its own query; do not re-apply params.
                         params = None
                         continue
