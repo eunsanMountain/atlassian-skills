@@ -311,7 +311,7 @@ def test_preflight_keeps_preserved_storage_the_page_produced(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("replacement", "code"),
     [
-        ("Changed [x](javascript:void)", "url-scheme-disallowed"),
+        ("Changed [x](ftp://example.com/x)", "url-scheme-disallowed"),
         ("Changed ![x](file:///tmp/x.png)", "url-scheme-disallowed"),
     ],
 )

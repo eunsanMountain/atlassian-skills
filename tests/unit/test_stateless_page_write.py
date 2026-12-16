@@ -234,7 +234,7 @@ def test_update_rejects_an_image_the_converter_removed(source: str) -> None:
 def test_create_asks_consent_for_a_link_target_the_converter_removed() -> None:
     """Control: a link keeps its text, so its removed target is a named loss to approve."""
 
-    result = _create(FakeClient(), "[x](javascript:void)\n", dry_run=True)
+    result = _create(FakeClient(), "[x](ftp://example.com/x)\n", dry_run=True)
 
     assert result["consent_required"] is True
     codes = [item["code"] for item in result["source_conversion_report"]["occurrences"]]
