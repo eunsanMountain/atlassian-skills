@@ -822,6 +822,7 @@ _NOT_CONTENT_BEARING = {
     "confluence/version_reason.py": "the caller's own version comment",
     "core/attachment_io.py": "byte counts and local paths",
     "core/client.py": "HTTP status; the URL is scrubbed at to_dict",
+    "core/config.py": "the local config path and a fixed reason; never a URL or a credential command",
     "core/directory_capability.py": "filesystem capability probes",
     "core/file_identity.py": "size, mtime and inode",
     "core/managed_file.py": "path and encoding failure position",

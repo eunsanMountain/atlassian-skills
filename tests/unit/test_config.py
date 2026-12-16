@@ -16,6 +16,7 @@ from atlassian_skills.core.config import (
     load_config,
     save_config,
 )
+from atlassian_skills.core.errors import AtlasError
 
 
 class TestConfigDefaults:
@@ -394,3 +395,234 @@ class TestSaveConfigExpanded:
         loaded = load_config(path)
         assert loaded.profiles["corp"].auth.jira == "basic"
         assert loaded.profiles["corp"].auth.confluence == "basic"
+
+
+# --------------------------------------------------------------------------
+# `config set` / `config get` and the file on disk
+# --------------------------------------------------------------------------
+
+#: The keys that decide where atls connects and how it obtains a credential. Written out
+#: rather than derived from the code under test; `test_every_url_and_command_field_is_listed`
+#: keeps the list complete when `Profile` grows a field.
+_SENSITIVE_PROFILE_FIELDS = (
+    "jira_url",
+    "confluence_url",
+    "bitbucket_url",
+    "bamboo_url",
+    "storage",
+    "credential_command",
+    "jira_command",
+    "confluence_command",
+    "bitbucket_command",
+    "ca_bundle",
+)
+
+_SENSITIVE_VALUES = {"storage": "command"}
+
+
+@pytest.fixture
+def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A private HOME/XDG tree; the user's real config is never read or written."""
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("ATLS_CORP_JIRA_TOKEN", "fake-test-token")
+    target = home / ".config" / "atlassian-skills" / "config.toml"
+    monkeypatch.setattr("atlassian_skills.core.config.config_path", lambda: target)
+    monkeypatch.setattr("atlassian_skills.cli.config.config_path", lambda: target)
+    return target
+
+
+def _invoke(*args: str) -> object:
+    from atlassian_skills.cli.main import app
+
+    return CliRunner().invoke(app, ["config", *args])
+
+
+def _set_tty(monkeypatch: pytest.MonkeyPatch, value: bool) -> None:
+    monkeypatch.setattr("atlassian_skills.cli.config._is_tty", lambda: value, raising=False)
+
+
+class TestConfigSetKeys:
+    def test_every_url_and_command_field_is_listed(self) -> None:
+        fields = {name for name in Profile.model_fields if name.endswith(("_url", "_command"))}
+        assert fields <= set(_SENSITIVE_PROFILE_FIELDS)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["profiles.corp.jira_ulr", "profiles.corp.token", "profiles.corp.auth.jiraa", "profiles.corp.auth", "colour"],
+    )
+    def test_unknown_key_is_refused(self, isolated_config: Path, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+        _set_tty(monkeypatch, True)
+        result = _invoke("set", key, "basic")
+
+        assert result.exit_code == 1, result.output
+        assert "Invalid config key" in result.output
+        assert not isolated_config.exists()
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("default_profile", "corp"),
+            ("attachment_writer", "compatible"),
+            ("profiles.corp.auth.jira", "basic"),
+            ("profiles.corp.auth.bamboo", "pat"),
+        ],
+    )
+    def test_ordinary_key_is_set_without_a_terminal(
+        self, isolated_config: Path, monkeypatch: pytest.MonkeyPatch, key: str, value: str
+    ) -> None:
+        _set_tty(monkeypatch, False)
+        result = _invoke("set", key, value)
+
+        assert result.exit_code == 0, result.output
+        node: object = load_config(isolated_config).model_dump()
+        for part in key.split("."):
+            assert isinstance(node, dict)
+            node = node[part]
+        assert node == value
+
+    @pytest.mark.parametrize("field", _SENSITIVE_PROFILE_FIELDS)
+    def test_connection_and_credential_keys_need_a_terminal(
+        self, isolated_config: Path, monkeypatch: pytest.MonkeyPatch, field: str
+    ) -> None:
+        save_config(Config(profiles={"corp": Profile(jira_url="https://jira.example.com")}), isolated_config)
+        before = isolated_config.read_bytes()
+        _set_tty(monkeypatch, False)
+
+        result = _invoke("set", f"profiles.corp.{field}", _SENSITIVE_VALUES.get(field, "changed-value"))
+
+        assert result.exit_code == 1, result.output
+        assert "interactive terminal" in result.output
+        assert str(isolated_config) in result.output
+        assert isolated_config.read_bytes() == before
+
+    @pytest.mark.parametrize("field", _SENSITIVE_PROFILE_FIELDS)
+    def test_connection_and_credential_keys_are_set_from_a_terminal(
+        self, isolated_config: Path, monkeypatch: pytest.MonkeyPatch, field: str
+    ) -> None:
+        _set_tty(monkeypatch, True)
+        value = _SENSITIVE_VALUES.get(field, "changed-value")
+
+        result = _invoke("set", f"profiles.corp.{field}", value)
+
+        assert result.exit_code == 0, result.output
+        assert getattr(load_config(isolated_config).profiles["corp"], field) == value
+
+
+class TestConfigGetRedaction:
+    @pytest.fixture
+    def with_commands(self, isolated_config: Path) -> Path:
+        profile = Profile(
+            jira_url="https://jira.example.com",
+            storage="command",
+            credential_command="vault read shared-secret-path",
+            jira_command="vault read jira-secret-path",
+        )
+        save_config(Config(profiles={"corp": profile}), isolated_config)
+        return isolated_config
+
+    @pytest.mark.parametrize("field", ["credential_command", "jira_command"])
+    def test_a_command_value_is_redacted(self, with_commands: Path, field: str) -> None:
+        result = _invoke("get", f"profiles.corp.{field}")
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "configured (redacted)"
+
+    @pytest.mark.parametrize("key", ["profiles.corp", "profiles"])
+    def test_a_command_value_is_redacted_inside_a_section(self, with_commands: Path, key: str) -> None:
+        result = _invoke("get", key)
+
+        assert result.exit_code == 0, result.output
+        assert "secret-path" not in result.output
+        assert "configured (redacted)" in result.output
+        assert "https://jira.example.com" in result.output
+
+    def test_an_unset_command_and_other_values_print_as_before(self, with_commands: Path) -> None:
+        assert _invoke("get", "profiles.corp.confluence_command").output.strip() == "None"
+        assert _invoke("get", "profiles.corp.storage").output.strip() == "command"
+
+
+class TestSaveConfigFile:
+    def test_the_file_being_written_is_private_and_the_old_one_stays_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+
+        import atlassian_skills.core.config as config_mod
+
+        path = tmp_path / "config.toml"
+        path.write_text('default_profile = "old"\n', encoding="utf-8")
+        path.chmod(0o644)
+        seen: dict[str, object] = {}
+        real_dump = config_mod.tomli_w.dump
+
+        def spying_dump(data: object, handle: object) -> None:
+            seen["mode"] = os.fstat(handle.fileno()).st_mode & 0o777  # type: ignore[attr-defined]
+            seen["target"] = path.read_text(encoding="utf-8")
+            real_dump(data, handle)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(config_mod.tomli_w, "dump", spying_dump)
+        save_config(Config(default_profile="new"), path)
+
+        assert seen == {"mode": 0o600, "target": 'default_profile = "old"\n'}
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert load_config(path).default_profile == "new"
+        assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
+
+    def test_a_symlinked_config_file_is_refused(self, tmp_path: Path) -> None:
+        real = tmp_path / "elsewhere.toml"
+        real.write_text('default_profile = "kept"\n', encoding="utf-8")
+        link = tmp_path / "config.toml"
+        link.symlink_to(real)
+
+        with pytest.raises(AtlasError):
+            save_config(Config(default_profile="new"), link)
+
+        assert link.is_symlink()
+        assert real.read_text(encoding="utf-8") == 'default_profile = "kept"\n'
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "getuid"), reason="POSIX ownership and mode bits")
+class TestLoadConfigCommandStorage:
+    _COMMAND = '[profiles.corp]\nstorage = "command"\ncredential_command = "print-secret-marker"\n'
+
+    def _write(self, tmp_path: Path, text: str, mode: int) -> Path:
+        path = tmp_path / "config.toml"
+        path.write_text(text, encoding="utf-8")
+        path.chmod(mode)
+        return path
+
+    @pytest.mark.parametrize("mode", [0o620, 0o602, 0o666, 0o664])
+    def test_command_storage_in_a_writable_file_is_refused(self, tmp_path: Path, mode: int) -> None:
+        path = self._write(tmp_path, self._COMMAND, mode)
+
+        with pytest.raises(AtlasError) as caught:
+            load_config(path)
+
+        assert caught.value.code == "CONFIG_FILE_UNSAFE"
+        assert "print-secret-marker" not in caught.value.message
+        assert str(path) in caught.value.message
+
+    def test_command_storage_in_a_file_owned_by_someone_else_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+
+        path = self._write(tmp_path, self._COMMAND, 0o600)
+        other = os.getuid() + 1
+        monkeypatch.setattr(os, "getuid", lambda: other)
+
+        with pytest.raises(AtlasError):
+            load_config(path)
+
+    def test_command_storage_in_a_private_file_loads(self, tmp_path: Path) -> None:
+        path = self._write(tmp_path, self._COMMAND, 0o600)
+        assert load_config(path).profiles["corp"].storage == "command"
+
+    @pytest.mark.parametrize("storage", ["env", "keyring"])
+    def test_other_storage_in_a_writable_file_still_loads(self, tmp_path: Path, storage: str) -> None:
+        path = self._write(tmp_path, f'[profiles.corp]\nstorage = "{storage}"\n', 0o666)
+        assert load_config(path).profiles["corp"].storage == storage

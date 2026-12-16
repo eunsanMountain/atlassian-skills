@@ -3,12 +3,15 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import tempfile
 from pathlib import Path
 from typing import Literal
 
 import tomli_w
 from platformdirs import user_config_dir
 from pydantic import BaseModel, ConfigDict
+
+from atlassian_skills.core.errors import AtlasError
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -57,27 +60,73 @@ def config_path() -> Path:
     return Path(user_config_dir("atlassian-skills")) / "config.toml"
 
 
+class UnsafeConfigFileError(AtlasError):
+    """The config file is not one atls may trust or replace as it stands."""
+
+    code = "CONFIG_FILE_UNSAFE"
+
+
+def _refuse_command_storage_in_shared_file(target: Path, info: os.stat_result, config: Config) -> None:
+    """`storage = "command"` runs a shell command from this file, so only its owner may write it.
+
+    POSIX only: Windows has neither the mode bits nor `getuid`. Other storage modes keep
+    loading, because nothing in them is executed.
+    """
+
+    if not hasattr(os, "getuid"):
+        return
+    if not any(profile.storage == "command" for profile in config.profiles.values()):
+        return
+    shared = info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    if info.st_uid == os.getuid() and not shared:
+        return
+    raise UnsafeConfigFileError(
+        f'Refusing storage = "command": {target} is '
+        + ("writable by other users" if shared else "owned by another user"),
+        hint=f"Make it yours and private (chmod 600 {target}), or use another storage mode.",
+        context={"reason": "config_file_writable_by_others" if shared else "config_file_not_owned"},
+    )
+
+
 def load_config(path: Path | None = None) -> Config:
     """Load config from TOML file. Returns empty Config if file does not exist."""
     target = path if path is not None else config_path()
     if not target.exists():
         return Config()
     with target.open("rb") as f:
+        info = os.fstat(f.fileno())
         data = tomllib.load(f)
-    return Config.model_validate(data)
+    config = Config.model_validate(data)
+    _refuse_command_storage_in_shared_file(target, info, config)
+    return config
 
 
 def save_config(config: Config, path: Path | None = None) -> None:
-    """Serialize config to TOML and write to disk with restricted permissions."""
+    """Serialize config to TOML and replace the file with an owner-only copy.
+
+    The new content goes to a 0600 temporary file in the same directory, which then
+    replaces the target, so the file is never visible with a looser mode or half
+    written. A symlinked config file is refused rather than replaced by a plain file.
+    """
     target = path if path is not None else config_path()
+    if target.is_symlink():
+        raise UnsafeConfigFileError(
+            f"Refusing to write {target}: it is a symbolic link",
+            hint="Edit the file the link points to directly.",
+            context={"reason": "config_file_is_symlink"},
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
     data = config.model_dump(exclude_none=True)
-    # Write with restricted permissions (owner read/write only)
-    fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        tomli_w.dump(data, f)
-    # Ensure permissions even if file existed with broader perms
-    os.chmod(str(target), stat.S_IRUSR | stat.S_IWUSR)
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            tomli_w.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def get_profile(config: Config, name: str | None = None) -> Profile:

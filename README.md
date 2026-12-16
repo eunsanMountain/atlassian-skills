@@ -75,6 +75,7 @@ atls config set profiles.default.jira_url https://your-jira.example.com
 atls config set profiles.default.confluence_url https://your-confluence.example.com
 atls config set profiles.default.bitbucket_url https://your-bitbucket.example.com
 ```
+`config set` changes server URLs, `storage`, `ca_bundle` and the credential commands only from an interactive terminal; elsewhere (for example an AI agent's shell) it refuses, and you can edit the config file instead.
 Or via environment variables:
 ```bash
 export ATLS_DEFAULT_JIRA_URL="https://your-jira.example.com"
@@ -209,6 +210,8 @@ bitbucket_command  = "op read op://vault/bitbucket/token"
 ```
 
 The command runs with a 5-second timeout; exit code must be 0 and stdout is used as the token.
+
+On Linux and macOS, atls refuses `storage = "command"` when the config file is writable by group or others or owned by another user — `chmod 600` it. `atls config get` prints a configured command as `configured (redacted)`.
 
 Inspect what each product resolves to (probes keyring / runs the command — may prompt for Touch ID or a passphrase):
 
