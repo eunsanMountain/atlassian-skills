@@ -465,7 +465,12 @@ def _conflict(
     )
 
 
-def _unpulled_reference_refusal(reference: str, local_path: Path, remote_filename: str) -> str | None:
+#: The reason carried by a plan item that would upload a local file the pull did not write:
+#: a new reference, or a pulled reference whose visible path now names another file.
+ASSET_NOT_IN_PULL = "asset_not_in_pull"
+
+
+def unpulled_reference_refusal(reference: str, local_path: Path, remote_filename: str) -> str | None:
     """Why a reference the pull did not materialize must not become an upload, if it must not.
 
     Only images are uploaded, under the same media rule as the state-free path, and nothing
@@ -519,10 +524,14 @@ def build_asset_plan(
             )
             continue
         baseline = baseline_by_path.get(local_path)
+        # Found by its attachment marker rather than by the file the pull wrote: the bytes
+        # come from another local path, so they are checked and asked about like a new file.
+        relocated = False
         if baseline is None and reference in (reference_remote_names or {}):
             candidates = baseline_by_name.get(remote_filename, [])
             if len(candidates) == 1:
                 baseline = candidates[0]
+                relocated = True
         if baseline is not None:
             referenced_baselines.add(baseline.local_path.resolve(strict=False))
         if baseline is not None and baseline.reference_state == "remote_only":
@@ -579,8 +588,8 @@ def build_asset_plan(
                 )
             )
             continue
-        if baseline is None:
-            refusal = _unpulled_reference_refusal(reference, local_path, remote_filename)
+        if baseline is None or relocated:
+            refusal = unpulled_reference_refusal(reference, local_path, remote_filename)
             if refusal is not None:
                 items.append(
                     _conflict(reference, local_path, remote_filename, baseline=None, remote=None, reason=refusal)
@@ -592,7 +601,7 @@ def build_asset_plan(
         if local_exists:
             try:
                 local_file_identity = inspect_file_identity(local_path).key
-                if baseline is None and local_path.lstat().st_size > local_assets.MAX_BYTES:
+                if (baseline is None or relocated) and local_path.lstat().st_size > local_assets.MAX_BYTES:
                     items.append(
                         _conflict(
                             reference,
@@ -669,6 +678,7 @@ def build_asset_plan(
                     action,
                     baseline,
                     observed,
+                    reason=ASSET_NOT_IN_PULL if relocated and action is AssetAction.NEW_VERSION else None,
                     local_file_identity=local_file_identity,
                 )
             )
@@ -919,6 +929,7 @@ def confirm_managed_create_response(
 
 
 __all__ = [
+    "ASSET_NOT_IN_PULL",
     "AssetAction",
     "AssetBaseline",
     "AssetPlan",
@@ -939,4 +950,5 @@ __all__ = [
     "snapshot_remote_attachments",
     "rewrite_attachment_artifact",
     "rewrite_attachment_markdown",
+    "unpulled_reference_refusal",
 ]

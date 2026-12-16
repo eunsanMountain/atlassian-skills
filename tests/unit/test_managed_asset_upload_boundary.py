@@ -78,7 +78,8 @@ class FakePage:
                 if item["title"] == name:
                     return httpx.Response(200, content=item["data"], headers={"Content-Type": "image/png"})
             return httpx.Response(404)
-        if request.method == "POST" and path == f"/rest/api/content/{PAGE_ID}/child/attachment":
+        update = re.fullmatch(rf"/rest/api/content/{PAGE_ID}/child/attachment/(att\d+)/data", path)
+        if request.method == "POST" and (path == f"/rest/api/content/{PAGE_ID}/child/attachment" or update):
             body = request.read()
             filename = re.search(rb'filename="([^"]+)"', body)
             assert filename is not None
@@ -87,6 +88,10 @@ class FakePage:
             data = part.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n", 1)[0]
             name = filename.group(1).decode()
             self.uploads.append((name, data))
+            if update:
+                [item] = [item for item in self.attachments if item["id"] == update.group(1)]
+                item.update(version=item["version"] + 1, data=data)
+                return httpx.Response(200, json=self._attachment(item))
             item = {"id": f"att{len(self.attachments) + 1}", "title": name, "version": 1, "data": data}
             self.attachments.append(item)
             return httpx.Response(200, json={"results": [self._attachment(item)], "size": 1})
@@ -258,3 +263,127 @@ def test_an_edit_without_new_assets_needs_no_asset_consent(server: FakePage, tmp
     assert code == 0, dry
     assert dry["consent_required"] is False
     assert dry["assets"]["consent_required"] is False
+
+
+_PULLED_IMAGE = '<p>Base</p><p><ac:image><ri:attachment ri:filename="diagram.png" /></ac:image></p>'
+
+
+def _pull_with_image(server: FakePage, tmp_path: Path) -> Path:
+    server.attachments.append({"id": "att9", "title": "diagram.png", "version": 1, "data": PNG})
+    server.storage = _PULLED_IMAGE
+    return _pull(tmp_path)
+
+
+def _repoint_image(managed: Path, target: str) -> None:
+    """Change only the visible path of the pulled image; its attachment marker stays."""
+
+    text = managed.read_text(encoding="utf-8")
+    edited, count = re.subn(r"\]\(([^)]*diagram\.png)\)", f"]({target})", text, count=1)
+    assert count == 1, text
+    managed.write_text(edited, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("target", "data", "asset_reason"),
+    [
+        (".env", b"TOKEN=secret\n", "local_asset_hidden_path"),
+        ("notes.txt", b"not an image\n", "local_asset_media_type"),
+    ],
+)
+def test_a_pulled_image_repointed_at_another_file_is_refused(
+    server: FakePage, tmp_path: Path, target: str, data: bytes, asset_reason: str
+) -> None:
+    managed = _pull_with_image(server, tmp_path)
+    (managed.parent / target).write_bytes(data)
+    _repoint_image(managed, target)
+
+    code, dry = _invoke("push", PAGE_ID, "--md-file", str(managed), "--dry-run")
+    assert code != 0, dry
+    assert dry["error"]["context"]["asset_reason"] == asset_reason
+
+    code, payload = _invoke("push", PAGE_ID, "--md-file", str(managed))
+    assert code != 0, payload
+    assert server.uploads == []
+    assert server.puts == 0
+
+
+def test_a_pulled_image_repointed_at_another_image_needs_consent(server: FakePage, tmp_path: Path) -> None:
+    managed = _pull_with_image(server, tmp_path)
+    other = PNG + b"\x00"
+    (managed.parent / "other.png").write_bytes(other)
+    _repoint_image(managed, "other.png")
+
+    code, dry = _invoke("push", PAGE_ID, "--md-file", str(managed), "--dry-run")
+    assert code == 0, dry
+    assert dry["consent_required"] is True
+    assert dry["assets"]["consent_required"] is True
+    [updated] = [item for item in dry["assets"]["items"] if item["action"] == "update"]
+    assert updated["reason"] == "asset_not_in_pull"
+    fingerprint = dry["migration_fingerprint"]
+
+    code, refused = _invoke("push", PAGE_ID, "--md-file", str(managed))
+    assert code == 7, refused
+    assert refused["error"]["context"]["reason"] == "migration_consent_required"
+    assert server.uploads == []
+    assert server.puts == 0
+
+    code, published = _invoke("push", PAGE_ID, "--md-file", str(managed), "--accept-migration", fingerprint)
+    assert code == 0, published
+    assert server.uploads == [("diagram.png", other)]
+
+
+def test_a_pulled_image_edited_in_place_needs_no_consent(server: FakePage, tmp_path: Path) -> None:
+    """Control: replacing the bytes of the file the pull wrote is an ordinary update."""
+
+    managed = _pull_with_image(server, tmp_path)
+    [pulled] = list(managed.parent.rglob("diagram.png"))
+    pulled.write_bytes(PNG + b"\x00")
+
+    code, dry = _invoke("push", PAGE_ID, "--md-file", str(managed), "--dry-run")
+    assert code == 0, dry
+    assert dry["consent_required"] is False
+    assert [item["action"] for item in dry["assets"]["items"]] == ["update"]
+
+
+@pytest.mark.parametrize(
+    ("src", "data", "reason"),
+    [
+        (".env", b"TOKEN=secret\n", "local_asset_hidden_path"),
+        ("notes.txt", b"not an image\n", "local_asset_media_type"),
+        ("new.png", PNG, None),
+    ],
+)
+def test_recovery_reapplies_the_upload_rules_to_a_create_receipt(
+    tmp_path: Path, src: str, data: bytes, reason: str | None
+) -> None:
+    """Recovery rebuilds its plan from receipts in the local file, so it checks them again."""
+
+    import hashlib
+
+    from atlassian_skills.confluence.managed_operation import ManagedAssetOperation
+    from atlassian_skills.confluence.migration_preflight import rebuild_managed_asset_plan
+    from atlassian_skills.core.errors import ValidationError
+
+    managed = tmp_path / "page.md"
+    managed.write_text("x\n", encoding="utf-8")
+    (tmp_path / src).write_bytes(data)
+    receipt = ManagedAssetOperation(
+        operation_id="op_" + "1" * 32,
+        action="create",
+        request_ordinal=0,
+        materialization="local",
+        src=src,
+        local_sha256="sha256:" + hashlib.sha256(data).hexdigest(),
+        remote_name=src,
+        baseline_id=None,
+        baseline_version=None,
+        baseline_sha256=None,
+        pre_upload_ids="sha256:" + "0" * 64,
+    )
+    if reason is None:
+        [item], _digest, dirty = rebuild_managed_asset_plan(managed, (receipt,))
+        assert item.action == "create" and dirty
+        return
+    with pytest.raises(ValidationError) as caught:
+        rebuild_managed_asset_plan(managed, (receipt,))
+    assert caught.value.context["reason"] == reason

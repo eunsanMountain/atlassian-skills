@@ -13,7 +13,9 @@ from typing import Any
 
 import cfxmark
 
+from atlassian_skills.confluence import local_assets
 from atlassian_skills.confluence.asset_sync import (
+    ASSET_NOT_IN_PULL,
     AssetAction,
     AssetBaseline,
     bind_managed_attachment_markdown,
@@ -21,6 +23,7 @@ from atlassian_skills.confluence.asset_sync import (
     extract_managed_asset_references,
     rewrite_attachment_artifact,
     snapshot_remote_attachments,
+    unpulled_reference_refusal,
 )
 from atlassian_skills.confluence.compatibility import (
     candidate_loss,
@@ -54,11 +57,6 @@ from atlassian_skills.core.managed_manifest import (
 from atlassian_skills.core.site_identity import site_fingerprint
 
 _CANONICAL_EQUIVALENT_CODES: frozenset[str] = frozenset()
-
-#: The reason carried by an asset-plan item that creates an attachment from a local file
-#: the pull did not put there. Creating one publishes a file of this machine's, so it is
-#: asked about through the same consent and fingerprint as a migration loss.
-ASSET_NOT_IN_PULL = "asset_not_in_pull"
 
 
 @dataclass(frozen=True)
@@ -490,7 +488,10 @@ def _asset_plan(
 
 
 def _asset_consent_required(asset_plan: tuple[ManagedAssetPlanItem, ...]) -> bool:
-    return any(item.action == "create" and item.reason == ASSET_NOT_IN_PULL for item in asset_plan)
+    """An upload of a local file the pull did not put there publishes a file of this machine's,
+    so it is asked about through the same consent and fingerprint as a migration loss."""
+
+    return any(item.action in {"create", "update"} and item.reason == ASSET_NOT_IN_PULL for item in asset_plan)
 
 
 def _migration_fingerprint(
@@ -531,6 +532,17 @@ def rebuild_managed_asset_plan(
     for asset in assets:
         local_path = resolve_managed_asset_path(managed_path, asset.src)
         local_file_identity: str | None = None
+        if asset.materialization == "local" and asset.action == "create":
+            # A create always names a file the pull did not write; the receipt is local text,
+            # so the rules the plan applied are applied again rather than trusted.
+            refusal = unpulled_reference_refusal(asset.src, local_path, asset.remote_name)
+            if refusal is None and local_path.is_file() and local_path.lstat().st_size > local_assets.MAX_BYTES:
+                refusal = "local_asset_too_large"
+            if refusal is not None:
+                raise ValidationError(
+                    "Managed local asset may not be uploaded during recovery",
+                    context={"reason": refusal, "src": asset.src},
+                )
         if asset.materialization == "local":
             try:
                 local_file_identity = inspect_file_identity(local_path).key
