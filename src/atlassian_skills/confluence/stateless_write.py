@@ -764,7 +764,9 @@ def build_page_update_preflight(
     remote_storage = getattr(page, "body_storage", None)
     if not isinstance(remote_storage, str):
         raise ValidationError("Confluence page storage body is missing", context={"reason": "storage_missing"})
-    assert_conversion_input_size(remote_storage, kind="storage")
+    if body_format == "md":
+        # Only the Markdown route converts the remote page; a storage body replaces it as is.
+        assert_conversion_input_size(remote_storage, kind="storage")
     assert_conversion_input_size(body, kind="markdown" if body_format == "md" else "storage")
     remote_version = _page_version(page)
     if if_version is not None and remote_version != if_version:

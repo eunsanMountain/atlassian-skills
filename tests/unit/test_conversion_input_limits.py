@@ -165,6 +165,17 @@ def test_stateless_update_refuses_an_oversize_document(
     assert client.update_calls == []
 
 
+def test_stateless_storage_update_of_a_large_page_does_not_convert_the_remote() -> None:
+    """A storage body replaces the page without converting it, so the page's size is not a limit."""
+
+    client = StatelessClient(TOO_MANY_ELEMENTS + "<p>tail</p>" * 3000)
+
+    preflight = build_page_update_preflight(client, "123", "<p>new body here</p>", body_format="storage", if_version=7)
+
+    assert preflight.candidate_storage == "<p>new body here</p>"
+    assert preflight.would_update is True
+
+
 def test_jira_description_md_pull_refuses_an_oversize_description(
     tmp_path: Path, converter_forbidden: Callable[[], None]
 ) -> None:
