@@ -245,5 +245,37 @@ def test_reply_to_a_footer_comment_sends_no_location(client: ConfluenceClient) -
     assert "extensions" not in _json(post)
 
 
+# ---------------------------------------------------------------------------
+# page create: an unknown outcome names the page the server reported
+# ---------------------------------------------------------------------------
+
+
+def test_create_readback_failure_names_the_created_page_id() -> None:
+    from atlassian_skills.confluence.stateless_write import create_page_stateless
+    from atlassian_skills.core.errors import ConflictError, NetworkError
+    from tests.unit.test_stateless_page_write import FakeClient
+
+    class ReadbackFails(FakeClient):
+        def get_page(self, page_id: str, **kwargs: object) -> object:
+            if page_id == "900":
+                raise NetworkError("read-back failed")
+            return super().get_page(page_id, **kwargs)
+
+    with pytest.raises(ConflictError) as excinfo:
+        create_page_stateless(
+            ReadbackFails(),
+            space="SPACE",
+            title="New page",
+            parent_id=None,
+            body="<p>hi</p>",
+            body_format="storage",
+            dry_run=False,
+            accept_conversion=None,
+            next_action_argv=("atls", "confluence", "page", "create"),
+        )
+
+    assert excinfo.value.context == {"reason": "page_create_readback_failed", "page_id": "900"}
+
+
 def _json(route: respx.Route, index: int = 0) -> dict:
     return json.loads(route.calls[index].request.content)

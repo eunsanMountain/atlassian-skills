@@ -1230,7 +1230,7 @@ def create_page_stateless(
         except Exception as error:
             raise ConflictError(
                 "Page create outcome is unknown because read-back failed",
-                context={"reason": "page_create_readback_failed"},
+                context={"reason": "page_create_readback_failed", "page_id": str(response["id"])},
             ) from error
         if _page_matches_create(
             candidate_page,
