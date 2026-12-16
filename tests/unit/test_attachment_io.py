@@ -109,9 +109,107 @@ def test_find_git_bash_prefers_well_known_installation(tmp_path: Path, monkeypat
     monkeypatch.setenv("ProgramFiles", str(tmp_path))
     monkeypatch.delenv("ProgramFiles(x86)", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
-    monkeypatch.setattr(attachment_io.shutil, "which", lambda _name: None)
 
     assert find_git_bash() == bash.resolve()
+
+
+def _isolate_git_bash_locations(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(attachment_io, "_is_windows", lambda: True)
+
+
+def test_find_git_bash_ignores_a_bash_found_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bash that is only on PATH (or in the current directory) is not used."""
+
+    _isolate_git_bash_locations(monkeypatch)
+    for found in (tmp_path / "Git" / "bin" / "bash.exe", tmp_path / "git-tools" / "bash.exe"):
+        found.parent.mkdir(parents=True, exist_ok=True)
+        found.write_bytes(b"")
+    monkeypatch.chdir(tmp_path / "git-tools")
+    monkeypatch.setattr("shutil.which", lambda _name, *args, **kwargs: str(tmp_path / "git-tools" / "bash.exe"))
+
+    assert find_git_bash() is None
+
+
+def test_find_git_bash_ignores_a_relative_install_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _isolate_git_bash_locations(monkeypatch)
+    (tmp_path / "Git" / "bin").mkdir(parents=True)
+    (tmp_path / "Git" / "bin" / "bash.exe").write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ProgramFiles", ".")
+
+    assert find_git_bash() is None
+
+
+@pytest.mark.parametrize(
+    ("variable", "parts"),
+    [
+        ("ProgramFiles", ("Git", "bin", "bash.exe")),
+        ("ProgramFiles(x86)", ("Git", "usr", "bin", "bash.exe")),
+        ("ProgramW6432", ("Git", "bin", "bash.exe")),
+        ("LOCALAPPDATA", ("Programs", "Git", "bin", "bash.exe")),
+    ],
+)
+def test_find_git_bash_accepts_the_standard_install_locations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, parts: tuple[str, ...]
+) -> None:
+    _isolate_git_bash_locations(monkeypatch)
+    bash = tmp_path.joinpath(*parts)
+    bash.parent.mkdir(parents=True)
+    bash.write_bytes(b"")
+    monkeypatch.setenv(variable, str(tmp_path))
+
+    assert find_git_bash() == bash.resolve()
+
+
+def test_compatible_writer_runs_perl_by_absolute_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Perl comes from the Git installation that owns the bash, not from bash's PATH."""
+
+    bash = tmp_path / "bash.exe"
+    bash.write_bytes(b"")
+    commands: list[list[str]] = []
+
+    def record(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        commands.append(list(args))
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", record)
+    attachment_io.verify_compatible_attachment_writer(bash)
+
+    batch = AttachmentWriteBatch(AttachmentWriter(AttachmentWriterKind.COMPATIBLE, tmp_path, bash))
+    batch.add(tmp_path / "a.bin", b"a")
+    with pytest.raises(Exception):  # noqa: B017 - the recording stub publishes nothing; only the argv matters
+        batch.commit()
+
+    assert len(commands) == 2
+    for command in commands:
+        assert command[1] == "-c"
+        assert command[2].startswith("exec /usr/bin/perl "), command[2]
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("CON .txt", "_CON .txt"),
+        ("aux. .png", "_aux. .png"),
+        ("CONIN$", "_CONIN$"),
+        ("conout$.log", "_conout$.log"),
+        ("COM\u00b9.png", "_COM\u00b9.png"),
+        ("lpt\u00b2", "_lpt\u00b2"),
+        ("LPT\u00b3.txt", "_LPT\u00b3.txt"),
+        ("COM0.txt", "_COM0.txt"),
+    ],
+)
+def test_safe_attachment_filename_prefixes_every_windows_device_name(title: str, expected: str) -> None:
+    assert safe_attachment_filename(title, "12") == expected
+
+
+def test_safe_attachment_filename_leaves_ordinary_names_alone() -> None:
+    """Control: names that only start like a device are kept."""
+
+    for title in ("console.txt", "COM10.txt", "auxiliary.png", "conin.log", "lpt4x.txt"):
+        assert safe_attachment_filename(title, "12") == title
 
 
 def test_native_batch_publishes_without_subprocess(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

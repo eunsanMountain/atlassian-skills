@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -32,8 +31,10 @@ _BIDI_CONTROL_CODEPOINTS = frozenset(
     }
 )
 
-_COMPATIBLE_CAPABILITY_SCRIPT = "exec perl -MDigest::SHA -e 'exit 0'"
-_COMPATIBLE_BATCH_COMMAND = 'exec perl -e "$1"'
+# `/usr/bin/perl` inside Git Bash is the perl of the Git installation that owns that bash
+# (its MSYS root), so no PATH entry can substitute another program.
+_COMPATIBLE_CAPABILITY_SCRIPT = "exec /usr/bin/perl -MDigest::SHA -e 'exit 0'"
+_COMPATIBLE_BATCH_COMMAND = 'exec /usr/bin/perl -e "$1"'
 _COMPATIBLE_BATCH_PERL = r"""
 use strict;
 use warnings;
@@ -136,6 +137,19 @@ def escape_bidi_controls_for_display(value: str) -> str:
     )
 
 
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        "conin$",
+        "conout$",
+        *(f"{device}{digit}" for device in ("com", "lpt") for digit in "0123456789\u00b9\u00b2\u00b3"),
+    }
+)
+
+
 def safe_attachment_filename(title: str, fallback_id: str) -> str:
     """Return a Windows-safe filename that cannot escape its output directory."""
     leaf = title.replace("\\", "/").rsplit("/", 1)[-1].lstrip(".")
@@ -149,8 +163,9 @@ def safe_attachment_filename(title: str, fallback_id: str) -> str:
     if not safe:
         safe = f"attachment_{fallback_id}"
 
-    stem = safe.split(".", 1)[0].casefold()
-    if stem in {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}:
+    # Windows ignores trailing spaces before the extension, so `CON .txt` is the console too.
+    stem = safe.split(".", 1)[0].rstrip(" ").casefold()
+    if stem in _WINDOWS_DEVICE_NAMES:
         safe = f"_{safe}"
     return safe[:180].rstrip(" .") or f"attachment_{fallback_id}"
 
@@ -281,24 +296,24 @@ def atomic_write_bytes(destination: str | Path, content: bytes) -> Path:
 
 
 def _git_bash_candidates() -> list[Path]:
-    candidates: list[Path] = []
-    for environment_name in ("ProgramFiles", "ProgramFiles(x86)"):
+    """The Git for Windows install locations, and nothing found through PATH.
+
+    A PATH lookup on Windows also searches the current directory, so a `bash.exe`
+    in a downloaded folder could be run in place of Git Bash.
+    """
+
+    install_roots: list[Path] = []
+    for environment_name in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
         root = os.environ.get(environment_name)
         if root:
-            candidates.extend(
-                (Path(root) / "Git" / "bin" / "bash.exe", Path(root) / "Git" / "usr" / "bin" / "bash.exe")
-            )
+            install_roots.append(Path(root) / "Git")
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
-        candidates.extend(
-            (
-                Path(local_app_data) / "Programs" / "Git" / "bin" / "bash.exe",
-                Path(local_app_data) / "Programs" / "Git" / "usr" / "bin" / "bash.exe",
-            )
-        )
-    discovered = shutil.which("bash")
-    if discovered and (not _is_windows() or "git" in discovered.casefold()):
-        candidates.append(Path(discovered))
+        install_roots.append(Path(local_app_data) / "Programs" / "Git")
+    candidates: list[Path] = []
+    for git_root in install_roots:
+        if git_root.is_absolute():
+            candidates.extend((git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe"))
     return candidates
 
 
@@ -332,7 +347,10 @@ def verify_compatible_attachment_writer(bash_path: Path | None = None) -> Path:
     if selected is None:
         raise AtlasError(
             "Compatibility attachment writer is unavailable because Git Bash was not found",
-            hint="Install Git for Windows or select the native attachment writer in atls setup",
+            hint=(
+                "Install Git for Windows in its default location (Program Files or the per-user Programs "
+                "folder), or select the native attachment writer in atls setup"
+            ),
         )
     resolved = selected.resolve()
     try:
@@ -370,7 +388,10 @@ def resolve_attachment_writer(directory: str | Path) -> AttachmentWriter:
     if bash_path is None:
         raise AtlasError(
             "Compatibility attachment writer is configured but Git Bash was not found",
-            hint="Run atls setup and select the native writer, or install Git for Windows",
+            hint=(
+                "Run atls setup and select the native writer, or install Git for Windows in its default "
+                "location (Program Files or the per-user Programs folder)"
+            ),
         )
     return AttachmentWriter(
         AttachmentWriterKind.COMPATIBLE,
